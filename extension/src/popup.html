@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=360">
+  <title>XDM</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <main class="popup">
+    <header class="header">
+      <div class="brand">
+        <span class="brand__logo" data-icon="logo"></span>
+        <span class="brand__name">XDM</span>
+        <span class="brand__version" id="appVersion"></span>
+      </div>
+      <div class="status">
+        <span class="pill pill--idle" id="statusPill" role="status" aria-live="polite">
+          <span class="pill__dot"></span><span id="statusText">Connecting…</span>
+        </span>
+        <span class="licence" id="licence" hidden></span>
+      </div>
+      <div class="notice" id="statusHelp" hidden>
+        <span id="statusHelpText"></span>
+        <button type="button" class="link-button" id="retryButton">
+          <span data-icon="refresh"></span><span>Retry</span>
+        </button>
+      </div>
+      <div class="notice notice--info" id="permissionNotice" hidden>
+        <span>XDM needs access to websites to find downloads and media.</span>
+        <button type="button" class="link-button" id="grantButton">Allow access</button>
+      </div>
+    </header>
+
+    <section class="section">
+      <label class="toggle-row" for="captureToggle">
+        <span class="toggle-row__text">
+          <span class="toggle-row__title">Capture downloads</span>
+          <span class="toggle-row__hint" id="captureHint">Send browser downloads to XDM</span>
+        </span>
+        <input type="checkbox" class="switch" id="captureToggle" role="switch">
+      </label>
+    </section>
+
+    <section class="section section--media">
+      <h2 class="section__title">Media on this page <span class="count" id="mediaCount"></span></h2>
+      <p class="empty" id="mediaEmpty">No media found on this page.</p>
+      <ul class="media-list" id="mediaList"></ul>
+    </section>
+
+    <footer class="footer">
+      <button type="button" class="button button--primary" id="sendPageButton">
+        <span data-icon="send"></span><span>Send current page to XDM</span>
+      </button>
+      <p class="toast" id="toast" role="status" aria-live="polite" hidden></p>
+      <div class="footer__links">
+        <a href="#" class="footer__link" id="optionsLink">
+          <span data-icon="settings"></span><span>Settings</span>
+        </a>
+      </div>
+    </footer>
+  </main>
+  <script src="icons.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>

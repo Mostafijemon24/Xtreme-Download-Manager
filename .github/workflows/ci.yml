@@ -1,0 +1,178 @@
+# Tests XDM on Linux and Windows on every push, builds the Windows installers and the Linux
+# packages, and checks the Windows installer on a real Windows machine: silent install,
+# browser registration, the native messaging host, and the app's own self-test.
+#
+# No secrets are needed. Without TAURI_SIGNING_PRIVATE_KEY the update signatures are left out
+# (release.yml makes the signed release). macOS is tested on the developer's Mac; it is left
+# out here because macOS minutes are billed at ten times the Linux rate.
+name: ci
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  # Used only when the signing key is absent.
+  NO_UPDATER: '{"bundle":{"createUpdaterArtifacts":false}}'
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with: { key: test }
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libdbus-1-dev ffmpeg
+      - if: runner.os == 'Windows'
+        run: choco install ffmpeg -y --no-progress
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npm run build
+      - run: node extension/build.mjs
+      - run: cargo test --workspace
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with: { key: release }
+      - run: choco install ffmpeg -y --no-progress
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - name: Build the installers (NSIS and MSI)
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
+        run: |
+          if [ -n "$TAURI_SIGNING_PRIVATE_KEY" ]; then
+            npx tauri build --bundles nsis,msi
+          else
+            npx tauri build --bundles nsis,msi --config "$NO_UPDATER"
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: xdm-windows
+          path: |
+            target/release/bundle/nsis/*.exe
+            target/release/bundle/msi/*.msi
+          if-no-files-found: error
+      - name: Install silently
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem target\release\bundle\nsis\*-setup.exe | Select-Object -First 1
+          Write-Host "Installing $($setup.Name) ($([math]::Round($setup.Length / 1MB, 1)) MB)"
+          $p = Start-Process -FilePath $setup.FullName -ArgumentList '/S' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "The installer ended with code $($p.ExitCode)" }
+          $exe = Get-ChildItem -Path "$env:LOCALAPPDATA", "$env:ProgramFiles" -Filter xdm.exe -Recurse -Depth 2 -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $exe) { throw "xdm.exe was not found after installing" }
+          Write-Host "Installed at $($exe.FullName)"
+          "XDM_EXE=$($exe.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - name: The installer registered XDM with every browser
+        shell: pwsh
+        run: |
+          $keys = @(
+            'HKCU:\Software\Google\Chrome\NativeMessagingHosts\com.xdmmanager.host',
+            'HKCU:\Software\Microsoft\Edge\NativeMessagingHosts\com.xdmmanager.host',
+            'HKCU:\Software\BraveSoftware\Brave-Browser\NativeMessagingHosts\com.xdmmanager.host',
+            'HKCU:\Software\Chromium\NativeMessagingHosts\com.xdmmanager.host',
+            'HKCU:\Software\Vivaldi\NativeMessagingHosts\com.xdmmanager.host',
+            'HKCU:\Software\Mozilla\NativeMessagingHosts\com.xdmmanager.host'
+          )
+          $bad = 0
+          foreach ($k in $keys) {
+            $manifest = (Get-ItemProperty -Path $k -ErrorAction SilentlyContinue).'(default)'
+            if (-not $manifest -or -not (Test-Path $manifest)) { Write-Host "MISSING  $k"; $bad++; continue }
+            $m = Get-Content $manifest -Raw | ConvertFrom-Json
+            if ($m.name -ne 'com.xdmmanager.host' -or -not (Test-Path $m.path)) { Write-Host "WRONG    $k -> $manifest"; $bad++; continue }
+            Write-Host "ok       $k -> $($m.path)"
+          }
+          if ($bad) { throw "$bad browser registrations are missing or wrong" }
+      - name: The installed program answers a browser's greeting
+        shell: bash
+        run: |
+          mkdir -p "$APPDATA/XDM" && echo '{"autostart": false}' > "$APPDATA/XDM/host.json"
+          python scripts/native-host-hello.py "$XDM_EXE"
+      - name: Self-test of the installed app (drives the real window)
+        shell: pwsh
+        run: |
+          $out = Join-Path $env:RUNNER_TEMP 'selftest-windows.json'
+          $p = Start-Process -FilePath $env:XDM_EXE -ArgumentList '--self-test', $out -PassThru
+          if (-not $p.WaitForExit(420000)) { $p.Kill(); throw 'The self-test did not finish within 7 minutes' }
+          if (-not (Test-Path $out)) { throw "The self-test wrote no report (exit code $($p.ExitCode))" }
+          $r = Get-Content $out -Raw | ConvertFrom-Json
+          $failed = @($r.steps | Where-Object { -not $_.passed })
+          foreach ($s in $r.steps) { Write-Host ("{0}  {1}  {2}" -f $(if ($s.passed) { 'PASS' } else { 'FAIL' }), $s.step, $s.detail) }
+          Write-Host "$($r.steps.Count - $failed.Count) of $($r.steps.Count) passed"
+          if ($failed.Count) { throw "$($failed.Count) self-test steps failed" }
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: selftest-windows
+          path: ${{ runner.temp }}/selftest-windows.json
+          if-no-files-found: ignore
+      - name: Uninstalling removes the browser registration
+        shell: pwsh
+        run: |
+          $un = Join-Path (Split-Path $env:XDM_EXE) 'uninstall.exe'
+          if (-not (Test-Path $un)) { throw "No uninstaller next to $env:XDM_EXE" }
+          Start-Process -FilePath $un -ArgumentList '/S' -Wait
+          Start-Sleep -Seconds 5
+          if (Test-Path 'HKCU:\Software\Google\Chrome\NativeMessagingHosts\com.xdmmanager.host') { throw 'The Chrome registration is still there after uninstalling' }
+          Write-Host 'ok       registration removed'
+
+  linux:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with: { key: release }
+      - run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libdbus-1-dev rpm
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - name: Build the packages (deb, rpm, AppImage)
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
+        run: |
+          if [ -n "$TAURI_SIGNING_PRIVATE_KEY" ]; then
+            npx tauri build --bundles deb,rpm,appimage
+          else
+            npx tauri build --bundles deb,rpm,appimage --config "$NO_UPDATER"
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: xdm-linux
+          path: |
+            target/release/bundle/deb/*.deb
+            target/release/bundle/rpm/*.rpm
+            target/release/bundle/appimage/*.AppImage
+          if-no-files-found: error
+      - name: The .deb installs, registers the browsers and answers a greeting
+        run: |
+          sudo apt-get install -y ./target/release/bundle/deb/*.deb
+          for d in /etc/opt/chrome /etc/chromium /etc/opt/edge /usr/lib/mozilla; do
+            test -f "$d/native-messaging-hosts/com.xdmmanager.host.json" && echo "ok       $d"
+          done
+          mkdir -p "$HOME/.local/share/XDM" && echo '{"autostart": false}' > "$HOME/.local/share/XDM/host.json"
+          python3 scripts/native-host-hello.py /usr/bin/xdm

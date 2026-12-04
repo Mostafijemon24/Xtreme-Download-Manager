@@ -1,0 +1,52 @@
+{
+  "manifest_version": 3,
+  "name": "XDM Manager Integration",
+  "short_name": "XDM",
+  "version": "1.0.0",
+  "description": "Send downloads, links and media from your browser to the XDM desktop app.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEArRVFJvGYMCi15G7K6vkhnqFqxSEKj4mD0Fv3FN1rKoiELd9h4/NquFcsoZ3aRHx760vW7iRqxQUiRH5EWoX4VUY3j7Hp2wx3EpF5N2flAZRD09fFU+Fw0zHao7bHSvQJKAKP/ZjppWRiGUBsQBDWY7Yz3KgNiCKAkNLZfQhypEcviGsptA+CoPq+z3ge6zhGZrs6hRVfsZqpCnmJiYoZRgGFQK1TnK1p2Q9fzoRfrn1ZY9Niu60X4CISuul4noS21qgFltzHLfoZpToU6LapofA+C6bggLD8SjlBPARXYBhfaO0VHub9hhFaQOid153jIZFCDZx6QN1JpTLha+dw5QIDAQAB",
+  "minimum_chrome_version": "116",
+  "permissions": [
+    "nativeMessaging",
+    "alarms",
+    "contextMenus",
+    "downloads",
+    "storage",
+    "cookies",
+    "notifications",
+    "webRequest",
+    "scripting"
+  ],
+  "host_permissions": ["<all_urls>"],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "XDM",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "32": "icons/icon32.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "options_ui": {
+    "page": "options.html",
+    "open_in_tab": true
+  },
+  "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "content_scripts": [
+    {
+      "matches": ["<all_urls>"],
+      "js": ["content.js"],
+      "run_at": "document_idle",
+      "all_frames": true
+    }
+  ]
+}

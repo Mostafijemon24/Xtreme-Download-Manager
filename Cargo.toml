@@ -1,0 +1,80 @@
+[package]
+name = "xdm"
+version = "1.0.0"
+edition = "2021"
+description = "XDM — professional download manager"
+default-run = "xdm"
+rust-version = "1.80"
+
+[workspace]
+members = [".", "license-server"]
+
+[lib]
+name = "xdm_lib"
+path = "src/lib.rs"
+
+[[bin]]
+name = "xdm"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+tauri-plugin-notification = "2"
+tauri-plugin-clipboard-manager = "2"
+tauri-plugin-single-instance = "2"
+tauri-plugin-autostart = "2"
+tauri-plugin-updater = "2"
+tauri-plugin-process = "2"
+license-server = { path = "license-server" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["full"] }
+tokio-util = "0.7"
+futures-util = "0.3"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream", "json", "http2", "charset"] }
+rusqlite = { version = "0.32", features = ["bundled"] }
+axum = "0.8"
+ed25519-dalek = { version = "2", features = ["rand_core"] }
+rand = "0.8"
+sha1 = "0.10"
+sha2 = "0.10"
+md-5 = "0.10"
+base64 = "0.22"
+hex = "0.4"
+uuid = { version = "1", features = ["v4"] }
+url = "2"
+regex = "1"
+roxmltree = "0.20"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+anyhow = "1"
+infer = "0.19"
+fs4 = { version = "0.13", features = ["sync"] }
+dirs = "6"
+percent-encoding = "2"
+html-escape = "0.2"
+socket2 = { version = "0.6", features = ["all"] }
+if-addrs = "0.13"
+librqbit = { version = "9", default-features = false, features = ["rust-tls"] }
+keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", features = ["NSData", "NSDictionary", "NSString", "NSError"] }
+objc2-app-kit = { version = "0.3", features = ["NSImage", "NSImageRep", "NSBitmapImageRep", "NSGraphics"] }
+objc2-web-kit = { version = "0.3", features = ["WKWebView", "WKSnapshotConfiguration", "block2", "objc2-app-kit"] }
+block2 = "0.6"
+
+[dev-dependencies]
+tempfile = "3"
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
