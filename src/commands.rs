@@ -226,11 +226,13 @@ pub async fn save_settings(app: AppHandle, state: State<'_, AppState>, settings:
     let prev = core.settings();
     core.save_settings(settings.clone()).map_err(|e| e.to_string())?;
     core.license.set_server_url(&settings.license_server_url);
+    #[cfg(desktop)]
     if prev.start_at_login != settings.start_at_login && core.mode == RunMode::Normal {
         use tauri_plugin_autostart::ManagerExt;
         let r = if settings.start_at_login { app.autolaunch().enable() } else { app.autolaunch().disable() };
         r.map_err(|e| format!("Couldn't change the start-at-login setting: {e}"))?;
     }
+    let _ = (&app, &prev);
     Ok(core.settings())
 }
 
@@ -428,6 +430,33 @@ pub async fn app_info(state: State<'_, AppState>) -> R<Value> {
         "startup_notice": core.startup_notice.lock().unwrap().take(),
         "log_dir": crate::startup::log_dir(),
     }))
+}
+
+/// What kind of device this is, so the window can lay itself out for a phone and hide what
+/// only exists on a computer (browser extensions, start at login, updates).
+#[tauri::command]
+pub async fn platform_info() -> R<Value> {
+    #[cfg(target_os = "android")]
+    {
+        let env = crate::android::env();
+        return Ok(json!({
+            "mobile": true,
+            "os": "android",
+            "shared_downloads": env.map(|e| e.download_dir_shared).unwrap_or(false),
+            "tools_bundled": env.and_then(|e| e.native_lib_dir.as_ref()).is_some(),
+        }));
+    }
+    #[cfg(not(target_os = "android"))]
+    Ok(json!({ "mobile": false, "os": std::env::consts::OS }))
+}
+
+/// Links that arrived through Android's Share sheet since the last call.
+#[tauri::command]
+pub async fn take_shared_links() -> R<Vec<String>> {
+    #[cfg(target_os = "android")]
+    return Ok(crate::android::take_shared_links());
+    #[cfg(not(target_os = "android"))]
+    Ok(vec![])
 }
 
 // ------------------------------------------------------------------ self-test / screenshot

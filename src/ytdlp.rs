@@ -38,7 +38,10 @@ pub const COOKIE_BROWSERS: [&str; 8] = ["chrome", "firefox", "safari", "edge", "
 /// The official release file for this computer: (asset name, program name once installed,
 /// whether the asset is a zipped folder).
 fn release_asset() -> Option<(&'static str, &'static str, bool)> {
-    if cfg!(target_os = "macos") {
+    if cfg!(target_os = "android") {
+        // The official Python program itself; the Python that ships inside XDM runs it.
+        Some(("yt-dlp", "yt-dlp", false))
+    } else if cfg!(target_os = "macos") {
         // The folder build starts in a fraction of a second; the single-file build
         // unpacks itself on every start, which takes several seconds on macOS.
         Some(("yt-dlp_macos.zip", "yt-dlp_macos", true))
@@ -122,7 +125,7 @@ pub fn find(core: &Core) -> Option<PathBuf> {
     if let Some(p) = managed_path(&core.paths.data_dir).filter(|p| p.is_file()) {
         return Some(p);
     }
-    if core.mode.is_test() {
+    if core.mode.is_test() || cfg!(target_os = "android") {
         return None;
     }
     search_dirs().into_iter().map(|d| d.join(exe("yt-dlp"))).find(|p| p.is_file())
@@ -130,6 +133,14 @@ pub fn find(core: &Core) -> Option<PathBuf> {
 
 /// A JavaScript runtime for yt-dlp (YouTube needs one for all formats): name and location.
 pub fn js_runtime() -> Option<(&'static str, PathBuf)> {
+    #[cfg(target_os = "android")]
+    return crate::android::tools().and_then(|t| t.qjs).map(|p| ("quickjs", p));
+    #[cfg(not(target_os = "android"))]
+    js_runtime_on_computer()
+}
+
+#[cfg(not(target_os = "android"))]
+fn js_runtime_on_computer() -> Option<(&'static str, PathBuf)> {
     let dirs = search_dirs();
     for name in ["deno", "node", "bun"] {
         if let Some(p) = dirs.iter().map(|d| d.join(exe(name))).find(|p| p.is_file()) {
@@ -140,6 +151,16 @@ pub fn js_runtime() -> Option<(&'static str, PathBuf)> {
 }
 
 fn command(bin: &Path) -> tokio::process::Command {
+    // Android: yt-dlp is a Python program, run by the Python that ships inside XDM. If
+    // that isn't unpacked yet the start fails and the caller reports it.
+    #[cfg(target_os = "android")]
+    let mut c = {
+        let python = crate::android::tools().map(|t| t.python).unwrap_or_else(|| PathBuf::from("libpython.so"));
+        let mut c = tokio::process::Command::new(python);
+        c.arg(bin);
+        c
+    };
+    #[cfg(not(target_os = "android"))]
     let mut c = tokio::process::Command::new(bin);
     c.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).kill_on_drop(true);
     // Its own process group, so helpers it starts (FFmpeg) stop with it.
@@ -231,7 +252,7 @@ pub async fn status(core: &Core) -> Status {
         installing,
         progress: (installing && total > 0).then(|| (INSTALL_DONE.load(Ordering::Relaxed) as f64 / total as f64).clamp(0.0, 1.0)),
         js_runtime: js_runtime().map(|(n, p)| format!("{n} ({})", p.display())),
-        cookie_browsers: COOKIE_BROWSERS.to_vec(),
+        cookie_browsers: if cfg!(target_os = "android") { vec![] } else { COOKIE_BROWSERS.to_vec() },
     }
 }
 

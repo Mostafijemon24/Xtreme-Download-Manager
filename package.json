@@ -6,7 +6,9 @@
   "scripts": {
     "build": "tsc --noEmit && vite build",
     "build:ext": "node extension/build.mjs",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "android:tools": "bash scripts/android-bundle-tools.sh",
+    "android:build": "bash scripts/android-bundle-tools.sh && npx tauri android build --target aarch64"
   },
   "dependencies": {
     "@tauri-apps/api": "^2",
