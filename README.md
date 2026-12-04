@@ -17,12 +17,14 @@
   <a href="https://github.com/Mostafijemon24/Xtreme-Download-Manager/releases"><img alt="Release" src="https://img.shields.io/github/v/release/Mostafijemon24/Xtreme-Download-Manager?style=flat-square&color=2563eb" /></a>
   <a href="https://github.com/Mostafijemon24/Xtreme-Download-Manager/releases"><img alt="Downloads" src="https://img.shields.io/github/downloads/Mostafijemon24/Xtreme-Download-Manager/total?style=flat-square&color=0f766e" /></a>
   <img alt="Platforms" src="https://img.shields.io/badge/platforms-macOS%20%7C%20Windows%20%7C%20Linux%20%7C%20Android-1e293b?style=flat-square" />
-  <img alt="License" src="https://img.shields.io/badge/license-see%20CREDITS-64748b?style=flat-square" />
+  <img alt="License" src="https://img.shields.io/badge/license-MIT-22c55e?style=flat-square" />
 </p>
 
 ---
 
-**Free and open in this release** — no licence key, account, or trial.  
+**Free and open in this release** — no licence key, account, or trial. Original source is **MIT** (`LICENSE`). Android APKs also ship GPL-3.0 helper binaries — see `CREDITS.md`.
+
+The `license-server/` folder is an **optional, dormant** backend kept for a possible future paid mode. It is not started by the app and is not required to build or use XDM 1.0.0.  
 See also [`docs/INSTALL.md`](docs/INSTALL.md), [`docs/TEST-REPORT.md`](docs/TEST-REPORT.md), [`docs/RELEASE-NOTES.md`](docs/RELEASE-NOTES.md), [`docs/YOUTUBE-AND-MEDIA.md`](docs/YOUTUBE-AND-MEDIA.md), and [`docs/SOURCES-SURVEY.md`](docs/SOURCES-SURVEY.md).
 
 ## Download
@@ -89,7 +91,7 @@ Tests: `cargo test --workspace` · UI self-test: `xdm --self-test out.json`
 
 ## Licence & credits
 
-Original XDM code and UI. Third-party tools (yt-dlp, FFmpeg, Android Python/FFmpeg packages) keep their own licences — see [`CREDITS.md`](CREDITS.md).
+Original XDM code and UI: [MIT](LICENSE). Third-party tools (yt-dlp, FFmpeg, Android Python/FFmpeg packages) keep their own licences — see [`CREDITS.md`](CREDITS.md).
 
 ---
 

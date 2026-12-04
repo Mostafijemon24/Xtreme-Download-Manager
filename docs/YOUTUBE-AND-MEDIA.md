@@ -36,7 +36,7 @@
 **Not included (OmniGet has these):** course platforms (Hotmart, Udemy and similar plugins), image galleries (gallery-dl), Telegram, P2P file transfer, subtitles, SponsorBlock and chapter options, recording live streams, followed channels, proxy settings.
 
 ## What does download (permitted sources, tested end to end with real files)
-| Source | How XDM gets it | Live result (`docs/live-test-results.txt`) |
+| Source | How XDM gets it | Live result |
 |---|---|---|
 | Wikimedia Commons (Big Buck Bunny, CC BY 3.0) | Official MediaWiki API: all versions with stated codecs and sizes | 5 real versions found (2250p VP8, 1080p/480p/240p VP9, 360p MPEG-4). 240p WebM downloaded and kept as VP9 + Opus (634.6 s, FFprobe OK). Audio-only made into AAC M4A (634.2 s, no video) |
 | Internet Archive ("Popeye for President", public domain) | Official metadata API | 3 real versions found (MPEG-2 480p, Theora 300p, H.264 240p). MP4 downloaded: H.264 + AAC, 370.3 s, SHA-256 recorded. Audio-only made into real MP3 (370.2 s) |
