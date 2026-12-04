@@ -1,5 +1,8 @@
 # Installing XDM (Extreme Download Manager)
 
+Get installers from the [GitHub Releases](https://github.com/Mostafijemon24/Xtreme-Download-Manager/releases/latest) page.
+
+
 ## macOS (Apple Silicon and Intel, macOS 11+)
 1. Open `XDM_1.0.0_universal.dmg` and drag **XDM** into **Applications**.
 2. The first time, right-click XDM → **Open** → **Open**. This build isn't notarized by Apple yet, so a normal double-click from a downloaded copy is blocked by Gatekeeper. You can also use System Settings → Privacy & Security → **Open Anyway**.
