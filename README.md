@@ -35,6 +35,8 @@ See also [`docs/INSTALL.md`](docs/INSTALL.md), [`docs/TEST-REPORT.md`](docs/TEST
 | **Windows** 10/11 (x64) | [`XDM-1.0.0-Windows-x64-setup.exe`](https://github.com/Mostafijemon24/Xtreme-Download-Manager/releases/latest) | Registers browser integration at install. |
 | **Linux** (amd64) | [`.deb`](https://github.com/Mostafijemon24/Xtreme-Download-Manager/releases/latest) · [`.rpm`](https://github.com/Mostafijemon24/Xtreme-Download-Manager/releases/latest) | Ubuntu 22.04+ / Fedora and similar. |
 | **Android** (arm64) | [`XDM-1.0.0-Android-arm64.apk`](https://github.com/Mostafijemon24/Xtreme-Download-Manager/releases/latest) | Share → XDM. Sideload / allow unknown apps. |
+| **Browser extension** (Chrome / Edge / Brave / …) | [`XDM-1.0.0-Extension-Chromium.zip`](https://github.com/Mostafijemon24/Xtreme-Download-Manager/releases/latest/download/XDM-1.0.0-Extension-Chromium.zip) | Unzip → browser Extensions → Developer mode → **Load unpacked** → choose the `xdm-chromium` folder. |
+| **Browser extension** (Firefox) | [`XDM-1.0.0-Extension-Firefox.zip`](https://github.com/Mostafijemon24/Xtreme-Download-Manager/releases/latest/download/XDM-1.0.0-Extension-Firefox.zip) | Unzip → `about:debugging` → **Load Temporary Add-on…** → pick `manifest.json`. Permanent install needs Mozilla signing (`…-Firefox-AMO.zip`). |
 
 Checksums: `SHA256SUMS.txt` on the [Releases](https://github.com/Mostafijemon24/Xtreme-Download-Manager/releases) page.
 
