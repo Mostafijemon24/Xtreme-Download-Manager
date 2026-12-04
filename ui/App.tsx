@@ -76,6 +76,7 @@ function Shell() {
   const [mode, setMode] = useState<string>("normal");
   const [notice, setNotice] = useState<string | null>(null);
   const [navOpen, setNavOpen] = useState(false);
+  const [phone, setPhone] = useState(false);
   const started = useRef(false);
   const promptRef = useRef(false);
   const addingRef = useRef(false);
@@ -83,6 +84,15 @@ function Shell() {
   useEffect(() => { addingRef.current = adding !== false; }, [adding]);
 
   const refresh = useCallback(() => api.snapshot().then(setSnap).catch(() => {}), []);
+  useEffect(() => {
+    const mq = window.matchMedia("(max-width: 820px)");
+    const sync = () => setPhone(mq.matches || window.innerWidth < 820);
+    sync();
+    mq.addEventListener("change", sync);
+    api.platformInfo().then((p) => { if (p.mobile) setPhone(true); }).catch(() => {});
+    return () => mq.removeEventListener("change", sync);
+  }, []);
+
   useEffect(() => {
     refresh();
     const t = setInterval(refresh, 500);
@@ -192,7 +202,7 @@ function Shell() {
   const running = !!sel && RUNNING.includes(sel.status);
 
   return (
-    <div className={`app ${isMac ? "mac" : ""} ${navOpen ? "nav-open" : ""}`} onClick={(e) => { if (navOpen && (e.target as HTMLElement).classList.contains("app")) setNavOpen(false); }}>
+    <div className={`app ${isMac ? "mac" : ""} ${phone ? "phone" : ""} ${navOpen ? "nav-open" : ""}`} onClick={(e) => { if (navOpen && (e.target as HTMLElement).classList.contains("app")) setNavOpen(false); }}>
       <aside className="sidebar" data-testid="sidebar" onClick={(e) => e.stopPropagation()}>
         <div className="sidebar-top" data-tauri-drag-region>
           <div className="brand" title="XDM Manager — Extreme Download Manager"><div className="brand-mark"><Download size={14} strokeWidth={2.25} /></div>XDM</div>
@@ -216,14 +226,14 @@ function Shell() {
       <div className="main">
         <header className="toolbar" data-tauri-drag-region data-testid="toolbar">
           <button className="tool menu-btn" data-testid="tb-menu" title="Menu" aria-label="Menu" onClick={() => setNavOpen((v) => !v)}><PanelLeft {...ICON} /></button>
-          <button className="tool primary" data-testid="tb-add" title="Add a download link (or paste one)" onClick={() => guard() && setAdding(null)}><Link2 {...ICON} />Add URL</button>
+          <button className="tool primary" data-testid="tb-add" title="Add a download link (or paste one)" onClick={() => guard() && setAdding(null)}><Link2 {...ICON} /><span className="tool-label">Add URL</span></button>
           <div className="sep" />
-          <button className="tool" data-testid="tb-start" title={sel ? "Start the selected download" : "Start all waiting downloads"} onClick={onStart} disabled={running}><Play {...ICON} />Start</button>
-          <button className="tool" data-testid="tb-pause" title={sel ? "Pause the selected download" : "Pause all downloads"} onClick={onPause} disabled={!!sel && !running && sel.status !== "queued"}><Pause {...ICON} />Pause</button>
-          <button className="tool" data-testid="tb-resume" title={sel ? "Resume the selected download" : "Resume all paused downloads"} onClick={onResume} disabled={!!sel && !["paused", "failed"].includes(sel.status)}><RotateCcw {...ICON} />Resume</button>
-          <button className="tool" data-testid="tb-delete" title="Delete the selected download" onClick={() => sel && setDeleting(sel)} disabled={!sel}><Trash2 {...ICON} />Delete</button>
-          <button className="tool" data-testid="tb-queue" title="Queues and scheduling" onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setQueueMenu({ x: r.left, y: r.bottom + 4 }); }}><ListOrdered {...ICON} />Queue</button>
-          <button className="tool" data-testid="tb-settings" title="Settings" onClick={() => setView("settings")}><SettingsIcon {...ICON} />Settings</button>
+          <button className="tool" data-testid="tb-start" title={sel ? "Start the selected download" : "Start all waiting downloads"} onClick={onStart} disabled={running}><Play {...ICON} /><span className="tool-label">Start</span></button>
+          <button className="tool" data-testid="tb-pause" title={sel ? "Pause the selected download" : "Pause all downloads"} onClick={onPause} disabled={!!sel && !running && sel.status !== "queued"}><Pause {...ICON} /><span className="tool-label">Pause</span></button>
+          <button className="tool" data-testid="tb-resume" title={sel ? "Resume the selected download" : "Resume all paused downloads"} onClick={onResume} disabled={!!sel && !["paused", "failed"].includes(sel.status)}><RotateCcw {...ICON} /><span className="tool-label">Resume</span></button>
+          <button className="tool" data-testid="tb-delete" title="Delete the selected download" onClick={() => sel && setDeleting(sel)} disabled={!sel}><Trash2 {...ICON} /><span className="tool-label">Delete</span></button>
+          <button className="tool" data-testid="tb-queue" title="Queues and scheduling" onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setQueueMenu({ x: r.left, y: r.bottom + 4 }); }}><ListOrdered {...ICON} /><span className="tool-label">Queue</span></button>
+          <button className="tool" data-testid="tb-settings" title="Settings" onClick={() => setView("settings")}><SettingsIcon {...ICON} /><span className="tool-label">Settings</span></button>
           <div className="spacer" data-tauri-drag-region />
           <label className="search" title="Search downloads">
             <Search {...ICON} />
