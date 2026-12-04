@@ -23,6 +23,7 @@ const IS_FIREFOX = typeof api.runtime.getBrowserInfo === 'function';
 const HOST_NAME = 'com.xdmmanager.host';
 const EXT_VERSION = api.runtime.getManifest().version;
 const ACK_TIMEOUT_MS = 15000;
+const FORMATS_TIMEOUT_MS = 90000;
 const PING_INTERVAL_MS = 25000;
 // While XDM is closed, ask more often so opening it shows as connected within seconds.
 const PING_WHILE_CLOSED_MS = 5000;
@@ -31,6 +32,9 @@ const BACKOFF_MAX_MS = 30000;
 // While XDM isn't installed yet (or hasn't been opened once), asking again is cheap, so
 // keep the wait short: the extension then connects within seconds of XDM appearing.
 const BACKOFF_MAX_WAITING_FOR_APP_MS = 8000;
+// Fixed loopback ports the desktop app binds so a mismatched extension id can still
+// register itself (Chrome forbids wildcards in native-messaging allowed_origins).
+const BOOTSTRAP_PORTS = [18765, 18766, 18767, 18768, 18769, 18770, 18771, 18772, 18773, 18774];
 const KEEPALIVE_ALARM = 'xdm-keepalive';
 const CONNECT_WAIT_MS = 4000;
 const DEDUP_WINDOW_MS = 10000;
@@ -57,6 +61,7 @@ const DEFAULT_SETTINGS = Object.freeze({
   captureDownloads: true,
   contextMenu: true,
   mediaDetection: true,
+  floatingBar: true,
   notifyApp: true,
   captureMagnets: true,
   interceptOverride: false,
@@ -222,6 +227,7 @@ function sanitizeSettings(raw) {
   s.captureDownloads = s.captureDownloads !== false;
   s.contextMenu = s.contextMenu !== false;
   s.mediaDetection = s.mediaDetection !== false;
+  s.floatingBar = s.floatingBar !== false;
   s.notifyApp = s.notifyApp !== false;
   s.captureMagnets = s.captureMagnets !== false;
   s.interceptOverride = s.interceptOverride === true;
@@ -261,7 +267,10 @@ const conn = {
   pingEvery: 0,
   lastAttempt: 0,
   browser: '',
-  waiters: new Set()
+  waiters: new Set(),
+  /** Last successful self-registration with the desktop bootstrap port. */
+  registeredId: '',
+  registering: null
 };
 
 /** download id -> { resolve, timer } */
@@ -294,7 +303,43 @@ async function detectBrowser() {
   return 'chrome';
 }
 
-function connect() {
+/** Tell a running XDM to allow this extension's chrome-extension:// id. */
+async function registerWithApp() {
+  if (IS_FIREFOX) return false;
+  const id = api.runtime.id;
+  if (!id || typeof id !== 'string') return false;
+  if (conn.registeredId === id) return true;
+  if (conn.registering) return conn.registering;
+
+  conn.registering = (async () => {
+    for (const port of BOOTSTRAP_PORTS) {
+      try {
+        const res = await fetch(`http://127.0.0.1:${port}/extension/register`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ id, extension_version: EXT_VERSION })
+        });
+        if (!res.ok) continue;
+        const data = await res.json().catch(() => null);
+        if (data && data.ok === true) {
+          conn.registeredId = id;
+          return true;
+        }
+      } catch {
+        /* try next port */
+      }
+    }
+    return false;
+  })();
+
+  try {
+    return await conn.registering;
+  } finally {
+    conn.registering = null;
+  }
+}
+
+async function connect() {
   if (conn.port) return;
   if (conn.reconnectTimer) {
     clearTimeout(conn.reconnectTimer);
@@ -307,6 +352,12 @@ function connect() {
   // "Connecting" is only the very first state. After a failed attempt the last known
   // reason stays on screen while the next attempt runs, instead of flickering.
   conn.lastAttempt = now();
+
+  // If XDM is already open, register this extension id first so connectNative isn't
+  // rejected as forbidden (Load unpacked / Web Store builds get a different id).
+  if (conn.state === 'forbidden' || !conn.registeredId) {
+    await registerWithApp();
+  }
 
   let port;
   try {
@@ -367,16 +418,34 @@ function handlePortGone(err) {
     p.resolve({ id, accepted: false, duplicate: false, reason: 'disconnected', notConnected: true });
   }
   pendingAcks.clear();
-  setState(classifyError(err));
+  const next = classifyError(err);
+  setState(next);
   resolveWaiters(false);
+  if (next === 'forbidden') {
+    // Clear the cache so the next attempt re-registers with a running app.
+    conn.registeredId = '';
+    registerWithApp().then((ok) => {
+      if (ok) {
+        conn.backoff = BACKOFF_MIN_MS;
+        scheduleReconnect(400);
+      } else {
+        scheduleReconnect();
+      }
+    });
+    return;
+  }
   scheduleReconnect();
 }
 
-function scheduleReconnect() {
+function scheduleReconnect(forcedMs) {
   if (conn.reconnectTimer) return;
-  const cap = conn.state === 'not_installed' ? BACKOFF_MAX_WAITING_FOR_APP_MS : BACKOFF_MAX_MS;
-  const delay = Math.min(conn.backoff, cap);
-  conn.backoff = Math.min(conn.backoff * 2, cap);
+  const cap = (conn.state === 'not_installed' || conn.state === 'forbidden')
+    ? BACKOFF_MAX_WAITING_FOR_APP_MS
+    : BACKOFF_MAX_MS;
+  const delay = typeof forcedMs === 'number' ? forcedMs : Math.min(conn.backoff, cap);
+  if (typeof forcedMs !== 'number') {
+    conn.backoff = Math.min(conn.backoff * 2, cap);
+  }
   conn.reconnectTimer = setTimeout(() => {
     conn.reconnectTimer = null;
     connect();
@@ -433,6 +502,11 @@ function onHostMessage(msg) {
       startPing();
       resolveWaiters(true);
       broadcastState();
+      maybe(api.tabs.query({})).then((tabs) => {
+        for (const t of tabs || []) {
+          if (typeof t.id === 'number') pushMediaBar(t.id);
+        }
+      }).catch(() => {});
       break;
     }
     case 'pong': {
@@ -474,6 +548,33 @@ function onHostMessage(msg) {
       });
       break;
     }
+    case 'list_formats_ack': {
+      const p = pendingAcks.get(msg.id);
+      if (!p) return;
+      pendingAcks.delete(msg.id);
+      clearTimeout(p.timer);
+      p.resolve({
+        id: msg.id,
+        ok: msg.ok === true,
+        analysisId: cleanText(msg.analysis_id, 80),
+        title: cleanText(msg.title, 300),
+        formats: Array.isArray(msg.formats) ? msg.formats : [],
+        reason: cleanText(msg.reason, 300)
+      });
+      break;
+    }
+    case 'pick_format_ack': {
+      const p = pendingAcks.get(msg.id);
+      if (!p) return;
+      pendingAcks.delete(msg.id);
+      clearTimeout(p.timer);
+      p.resolve({
+        id: msg.id,
+        ok: msg.ok === true,
+        reason: cleanText(msg.reason, 300)
+      });
+      break;
+    }
     case 'error': {
       console.warn('XDM host error:', cleanText(msg.message, 500));
       break;
@@ -506,25 +607,152 @@ function ensureConnected(timeoutMs = CONNECT_WAIT_MS) {
   });
 }
 
-/** Sends one {"type":"download"} message and waits up to 15 s for its download_ack. */
-async function requestDownload(payload) {
+/** Sends one host message and waits for a matching *_ack by id. */
+async function requestHost(type, payload, timeoutMs = ACK_TIMEOUT_MS) {
   const ok = await ensureConnected();
   if (!ok) {
-    return { accepted: false, duplicate: false, reason: 'not_connected', notConnected: true };
+    return { ok: false, accepted: false, duplicate: false, reason: 'not_connected', notConnected: true };
   }
   const id = newId();
   return new Promise((resolve) => {
     const timer = setTimeout(() => {
       pendingAcks.delete(id);
-      resolve({ id, accepted: false, duplicate: false, reason: 'timeout', timeout: true });
-    }, ACK_TIMEOUT_MS);
+      resolve({ id, ok: false, accepted: false, duplicate: false, reason: 'timeout', timeout: true });
+    }, timeoutMs);
     pendingAcks.set(id, { resolve, timer });
-    if (!postToHost({ type: 'download', id, ...payload })) {
+    if (!postToHost({ type, id, ...payload })) {
       clearTimeout(timer);
       pendingAcks.delete(id);
-      resolve({ id, accepted: false, duplicate: false, reason: 'not_connected', notConnected: true });
+      resolve({ id, ok: false, accepted: false, duplicate: false, reason: 'not_connected', notConnected: true });
     }
   });
+}
+
+/** Sends one {"type":"download"} message and waits for its download_ack. */
+async function requestDownload(payload) {
+  // Quiet stream grabs run yt-dlp / HLS analyse — allow the same window as list_formats.
+  const streamish = !!(payload?.media) || /\.m3u8($|\?)|\.mpd($|\?)/i.test(payload?.url || '');
+  const timeout = payload?.quiet && streamish ? FORMATS_TIMEOUT_MS : ACK_TIMEOUT_MS;
+  const r = await requestHost('download', payload, timeout);
+  return {
+    id: r.id,
+    accepted: r.accepted === true,
+    duplicate: r.duplicate === true,
+    reason: r.reason,
+    notConnected: r.notConnected,
+    timeout: r.timeout
+  };
+}
+
+/** In-memory quality lists so the bar dropdown opens instantly after the first fetch. */
+const formatCache = new Map(); // pageUrl -> { ts, analysisId, title, formats }
+
+async function listFormatsForTab(tab, { force = false } = {}) {
+  const url = tab?.url || '';
+  if (!isSendableUrl(url)) {
+    return { ok: false, message: 'This page can\'t be downloaded.' };
+  }
+  const cached = formatCache.get(url);
+  if (!force && cached && now() - cached.ts < 5 * 60 * 1000 && cached.formats?.length) {
+    return { ok: true, analysisId: cached.analysisId, title: cached.title, formats: cached.formats, cached: true };
+  }
+  const cookies = await cookieHeaderFor(url, await cookieStoreIdForTab(tab));
+  const r = await requestHost('list_formats', {
+    url,
+    page_url: url,
+    page_title: tab?.title || '',
+    referrer: url,
+    cookies: cookies || undefined,
+    user_agent: globalThis.navigator?.userAgent || undefined
+  }, FORMATS_TIMEOUT_MS);
+  if (!r.ok) {
+    return { ok: false, message: r.reason || messageForFailure(r), notConnected: r.notConnected };
+  }
+  const formats = (r.formats || []).filter((f) => f && typeof f.id === 'string' && typeof f.output === 'string');
+  formatCache.set(url, { ts: now(), analysisId: r.analysisId, title: r.title, formats });
+  return { ok: true, analysisId: r.analysisId, title: r.title, formats };
+}
+
+function sniffedAsFormats(tabId) {
+  const s = mediaTabs.get(tabId);
+  if (!s) return [];
+  return s.items.filter((i) => i && i.url && !i.protected).slice().reverse().slice(0, 12).map((i) => ({
+    id: `direct:${i.key || i.url}`,
+    label: i.label || i.filename || i.format || (i.stream ? 'Stream' : 'Media'),
+    height: null,
+    kind: i.kind,
+    size: i.size || 0,
+    output: 'direct',
+    audio_only: i.kind === 'audio',
+    direct: true,
+    url: i.url,
+    format: i.format,
+    host: i.host
+  }));
+}
+
+async function quietDownloadUrl(tab, url, extra = {}) {
+  if (!isSendableUrl(url)) return { ok: false, message: 'That link can\'t be downloaded.' };
+  const cookies = await cookieHeaderFor(url, await cookieStoreIdForTab(tab));
+  const ack = await sendDownload({
+    url,
+    referrer: tab?.url || '',
+    filename: extra.filename || filenameFromUrl(url),
+    mime: extra.mime || '',
+    fileSize: extra.size || 0,
+    source: 'bar',
+    quiet: true,
+    pageUrl: tab?.url || '',
+    pageTitle: tab?.title || '',
+    media: extra.kind === 'video' || extra.kind === 'audio' ? { kind: extra.kind, label: extra.label || '' } : null,
+    storeId: await cookieStoreIdForTab(tab),
+    cookies: cookies || undefined
+  });
+  if (ack.accepted || ack.duplicate) {
+    return { ok: true, message: ack.duplicate ? 'Already in XDM.' : 'Downloading…' };
+  }
+  return { ok: false, message: ack.reason || messageForFailure(ack), notConnected: ack.notConnected };
+}
+
+async function pickFormatForTab(tab, fmt) {
+  if (!fmt) return { ok: false, message: 'Pick a quality first.' };
+  // Sniffed stream/file from the page — download quietly (no app window).
+  if (fmt.direct || fmt.output === 'direct' || String(fmt.id || '').startsWith('direct:')) {
+    const url = fmt.url || String(fmt.id || '').replace(/^direct:/, '');
+    return quietDownloadUrl(tab, url, {
+      kind: fmt.kind,
+      label: fmt.label,
+      size: fmt.size,
+      mime: fmt.mime
+    });
+  }
+  if (!fmt.id || !fmt.output) return { ok: false, message: 'Pick a quality first.' };
+  const pageUrl = tab?.url || '';
+  const cached = formatCache.get(pageUrl);
+  const analysisId = fmt.analysisId || cached?.analysisId;
+  if (!analysisId) return { ok: false, message: 'Qualities expired. Open the menu again.' };
+  const r = await requestHost('pick_format', {
+    analysis_id: analysisId,
+    variant_id: fmt.id,
+    output: fmt.output,
+    audio_only: fmt.audio_only === true
+  }, ACK_TIMEOUT_MS);
+  if (!r.ok) {
+    return { ok: false, message: r.reason || messageForFailure(r), notConnected: r.notConnected };
+  }
+  return { ok: true, message: 'Downloading…' };
+}
+
+function prefetchFormats(tabId) {
+  maybe(api.tabs.get(tabId)).then(async (tab) => {
+    if (!tab || tab.incognito || !isSendableUrl(tab.url || '')) return;
+    if (!/youtube\.com|youtu\.be|vimeo\.com|tiktok\.com|facebook\.com|instagram\.com|twitter\.com|x\.com|twitch\.tv/i.test(tab.url || '')) {
+      return;
+    }
+    const cached = formatCache.get(tab.url);
+    if (cached && now() - cached.ts < 5 * 60 * 1000) return;
+    await listFormatsForTab(tab).catch(() => {});
+  }).catch(() => {});
 }
 
 // ---------------------------------------------------------------------------
@@ -641,6 +869,7 @@ async function sendDownload(opts) {
     page_url: pageUrl,
     page_title: cleanText(opts.pageTitle || '', 500)
   };
+  if (opts.quiet) payload.quiet = true;
   if (cookies) payload.cookies = cookies;
   if (opts.media && (opts.media.kind === 'video' || opts.media.kind === 'audio')) {
     payload.media = { kind: opts.media.kind, label: cleanText(opts.media.label || '', 300) };
@@ -909,8 +1138,11 @@ function interceptConfig() {
 }
 
 function interceptActive() {
+  // Extension "Capture downloads" is the switch. Host intercept rules still shape
+  // size/type filters; we no longer require the app toggle, so third-party site
+  // downloads go to XDM whenever capture is on and the app is connected.
   return settings.captureDownloads && conn.port !== null && conn.helloAcked &&
-    conn.appRunning && conn.intercept.enabled && !!api.downloads;
+    conn.appRunning && !!api.downloads;
 }
 
 function itemSize(item) {
@@ -1114,6 +1346,44 @@ function updateBadge(tabId) {
   } catch { /* tab may be gone */ }
 }
 
+function mediaBarPayload(tabId, tab) {
+  const s = mediaTabs.get(tabId);
+  const items = (s?.items || []).slice().reverse().filter((i) => !i.protected).slice(0, 8).map((i) => ({
+    url: i.url,
+    kind: i.kind,
+    label: i.label,
+    filename: i.filename,
+    host: i.host,
+    format: i.format,
+    size: i.size,
+    stream: i.stream,
+    protected: i.protected
+  }));
+  const url = tab?.url || '';
+  return {
+    type: 'media_bar',
+    floatingBar: settings.floatingBar,
+    mediaDetection: settings.mediaDetection,
+    connected: publicStatus() === 'connected',
+    pageDownloadable: isSendableUrl(url),
+    pageUrl: url,
+    pageTitle: tab?.title || '',
+    items,
+    drm: !!(s && s.drm)
+  };
+}
+
+function pushMediaBar(tabId) {
+  if (typeof tabId !== 'number' || tabId < 0) return;
+  maybe(api.tabs.get(tabId)).then((tab) => {
+    const payload = mediaBarPayload(tabId, tab);
+    if (payload.pageDownloadable && settings.floatingBar && settings.mediaDetection) {
+      prefetchFormats(tabId);
+    }
+    return maybe(api.tabs.sendMessage(tabId, payload, { frameId: 0 }));
+  }).catch(() => {});
+}
+
 function clearTab(tabId, newPageKey, { rescan = false } = {}) {
   const had = mediaTabs.get(tabId);
   mediaTabs.set(tabId, { pageKey: newPageKey || '', drm: false, items: [] });
@@ -1122,9 +1392,11 @@ function clearTab(tabId, newPageKey, { rescan = false } = {}) {
     broadcastState();
   }
   scheduleSave();
+  pushMediaBar(tabId);
   if (rescan) {
     setTimeout(() => {
       maybe(api.tabs.sendMessage(tabId, { type: 'rescan' })).catch(() => {});
+      pushMediaBar(tabId);
     }, 700);
   }
 }
@@ -1207,6 +1479,7 @@ function addMediaItems(tabId, rawItems, detectedBy) {
     updateBadge(tabId);
     scheduleSave();
     broadcastState();
+    pushMediaBar(tabId);
   }
 }
 
@@ -1219,11 +1492,28 @@ function markTabDrm(tabId) {
   }
   scheduleSave();
   broadcastState();
+  pushMediaBar(tabId);
 }
 
 function headerValue(headers, name) {
   const h = (headers || []).find((x) => (x.name || '').toLowerCase() === name);
   return h ? String(h.value || '') : '';
+}
+
+/** Guess media from the URL alone (third-party hosts often omit useful Content-Type). */
+function kindFromUrl(url) {
+  const path = (parseUrl(url)?.pathname || '').toLowerCase();
+  const q = (parseUrl(url)?.search || '').toLowerCase();
+  if (SEGMENT_EXT.has(extFromUrl(url))) return null;
+  if (/\.m3u8$/i.test(path) || /[?&](.*?)(m3u8|playlist|manifest)=/i.test(q) || /\/(?:hls|playlist)\/[^?\s]+\.m3u8/i.test(url)) {
+    return 'video';
+  }
+  if (/\.mpd$/i.test(path) || /[?&].*mpd=/i.test(q)) return 'video';
+  if (/\.(mp4|m4v|mkv|webm|mov|avi)(?:$|\?)/i.test(path)) return 'video';
+  if (/\.(mp3|m4a|aac|flac|wav|ogg|opus)(?:$|\?)/i.test(path)) return 'audio';
+  // Common CDN stream query shapes.
+  if (/[?&](quality|resolution|stream|vid|video_url)=/i.test(q) && /\.(mp4|m3u8|mpd)(\?|$)/i.test(url)) return 'video';
+  return null;
 }
 
 function onHeadersReceived(details) {
@@ -1244,12 +1534,17 @@ function onHeadersReceived(details) {
   const ext = extFromUrl(details.url);
   if (SEGMENT_EXT.has(ext) || SEGMENT_TYPES.has(ct)) return;
 
+  const urlKind = kindFromUrl(details.url);
   const isManifest = MANIFEST_TYPES.has(ct) ||
-    ((ext === 'm3u8' || ext === 'mpd') && GENERIC_TYPES.has(ct));
+    ((ext === 'm3u8' || ext === 'mpd') && (GENERIC_TYPES.has(ct) || !ct)) ||
+    (urlKind === 'video' && (ext === 'm3u8' || ext === 'mpd' || /\.m3u8|\.mpd/i.test(details.url)));
+  const extKind = MEDIA_EXT_KIND[ext] || urlKind;
   let kind;
   if (isManifest) kind = ct.startsWith('audio/') ? 'audio' : 'video';
-  else if (ct.startsWith('video/')) kind = 'video';
-  else if (ct.startsWith('audio/')) kind = 'audio';
+  else if (ct.startsWith('video/') || extKind === 'video') kind = 'video';
+  else if (ct.startsWith('audio/') || extKind === 'audio') kind = 'audio';
+  else if ((GENERIC_TYPES.has(ct) || !ct) && extKind) kind = extKind;
+  else if (urlKind) kind = urlKind;
   else return;
 
   let size = -1;
@@ -1260,11 +1555,15 @@ function onHeadersReceived(details) {
     const len = Number(headerValue(details.responseHeaders, 'content-length'));
     if (Number.isFinite(len) && len > 0) size = len;
   }
-  if (!isManifest) {
+  // Manifests, typed media, and URL-detected streams are kept even without Content-Length.
+  if (!isManifest && !ct.startsWith('video/') && !ct.startsWith('audio/') && !urlKind) {
     if (size >= 0 && size < MIN_MEDIA_BYTES) return;
-    if (size < 0 && details.type !== 'media') return;
+    if (size < 0 && details.type !== 'media' && !extKind) return;
+  } else if (!isManifest && size >= 0 && size < 32 * 1024 && !urlKind) {
+    // Tiny non-manifest blobs are almost never the real movie file.
+    return;
   }
-  addMediaItems(details.tabId, [{ url: details.url, kind, mime: ct, size }], 'network');
+  addMediaItems(details.tabId, [{ url: details.url, kind, mime: ct || '', size }], 'network');
 }
 
 if (api.webRequest?.onHeadersReceived) {
@@ -1282,6 +1581,9 @@ if (api.webRequest?.onHeadersReceived) {
 api.tabs.onUpdated.addListener((tabId, changeInfo) => {
   if (!changeInfo.url) return;
   const key = stripHash(changeInfo.url);
+  for (const u of [...formatCache.keys()]) {
+    if (u === changeInfo.url || stripHash(u) === key) formatCache.delete(u);
+  }
   const s = mediaTabs.get(tabId);
   if (s && s.pageKey && s.pageKey !== key) {
     clearTab(tabId, key, { rescan: true });
@@ -1389,6 +1691,8 @@ const handlers = {
       stopPing();
     }
     conn.backoff = BACKOFF_MIN_MS;
+    conn.registeredId = '';
+    await registerWithApp();
     const ok = await ensureConnected();
     return { ok, status: publicStatus() };
   },
@@ -1446,10 +1750,101 @@ const handlers = {
   async drm_detected(msg, sender) {
     markTabDrm(sender.tab.id);
     return null;
+  },
+
+  async bar_get_state(msg, sender) {
+    const tabId = sender.tab.id;
+    let tab = sender.tab;
+    try { tab = await api.tabs.get(tabId); } catch { /* keep sender.tab */ }
+    return { ok: true, ...mediaBarPayload(tabId, tab) };
+  },
+
+  async bar_download(msg, sender) {
+    let tab = sender.tab;
+    try { tab = await api.tabs.get(sender.tab.id); } catch { /* keep */ }
+    const s = mediaTabs.get(sender.tab.id);
+    const item = s && s.items.find((i) => i.url === msg.url);
+    return quietDownloadUrl(tab, msg.url, {
+      kind: item?.kind,
+      label: item?.label,
+      size: item?.size,
+      mime: item?.mime,
+      filename: item?.filename
+    });
+  },
+
+  async bar_send_page(msg, sender) {
+    return handlers.send_page({ type: 'send_page', tabId: sender.tab.id });
+  },
+
+  async bar_list_formats(msg, sender) {
+    let tab = sender.tab;
+    try { tab = await api.tabs.get(sender.tab.id); } catch { /* keep */ }
+    const sniffed = sniffedAsFormats(sender.tab.id);
+    // Prefer live sniffed streams on third-party hosts (yt-dlp often can't read them).
+    if (sniffed.length) {
+      // Still try page analysis in the background for next time, but answer from sniffed now.
+      listFormatsForTab(tab, { force: false }).catch(() => {});
+      return {
+        ok: true,
+        analysisId: '',
+        title: tab?.title || '',
+        formats: sniffed,
+        sniffed: true
+      };
+    }
+    const page = await listFormatsForTab(tab, { force: msg.force === true });
+    if (page.ok && page.formats?.length) return page;
+    // Wait briefly — stream URLs often appear only after the player starts.
+    await sleep(1500);
+    const again = sniffedAsFormats(sender.tab.id);
+    if (again.length) {
+      return { ok: true, analysisId: '', title: tab?.title || '', formats: again, sniffed: true };
+    }
+    return {
+      ok: false,
+      message: page.message ||
+        'No stream found yet. Press play on the video for a few seconds, then click Download again.'
+    };
+  },
+
+  async bar_pick_format(msg, sender) {
+    let tab = sender.tab;
+    try { tab = await api.tabs.get(sender.tab.id); } catch { /* keep */ }
+    return pickFormatForTab(tab, msg.format || msg);
+  },
+
+  async link_download(msg, sender) {
+    await ready;
+    if (!settings.captureDownloads) return { ok: false, open: true };
+    if (!isSendableUrl(msg.url || '')) return { ok: false, open: true };
+    let tab = sender.tab;
+    try { if (tab?.id != null) tab = await api.tabs.get(tab.id); } catch { /* keep */ }
+    const ack = await sendDownload({
+      url: msg.url,
+      referrer: msg.pageUrl || tab?.url || '',
+      filename: cleanText(msg.filename || '', 200) || filenameFromUrl(msg.url),
+      mime: '',
+      fileSize: 0,
+      source: 'link',
+      pageUrl: msg.pageUrl || tab?.url || '',
+      pageTitle: msg.pageTitle || tab?.title || '',
+      storeId: await cookieStoreIdForTab(tab)
+    });
+    if (ack.accepted || ack.duplicate) {
+      if (ack.duplicate) notify('Already in XDM.');
+      else notify('Sent to XDM.');
+      return { ok: true };
+    }
+    return { ok: false, open: true, message: messageForFailure(ack) };
   }
 };
 
-const CONTENT_MESSAGES = new Set(['media_found', 'drm_detected', 'magnet_clicked']);
+const CONTENT_MESSAGES = new Set([
+  'media_found', 'drm_detected', 'magnet_clicked', 'link_download',
+  'bar_get_state', 'bar_download', 'bar_send_page',
+  'bar_list_formats', 'bar_pick_format'
+]);
 
 function resultForPopup(ack) {
   if (ack.accepted) return { ok: true, message: 'Sent to XDM.' };
@@ -1478,6 +1873,13 @@ api.storage.onChanged.addListener((changes, area) => {
     for (const tabId of mediaTabs.keys()) clearTab(tabId, mediaTabs.get(tabId).pageKey);
   }
   broadcastState();
+  if (before.floatingBar !== settings.floatingBar || before.mediaDetection !== settings.mediaDetection) {
+    maybe(api.tabs.query({})).then((tabs) => {
+      for (const t of tabs || []) {
+        if (typeof t.id === 'number') pushMediaBar(t.id);
+      }
+    }).catch(() => {});
+  }
 });
 
 // ---------------------------------------------------------------------------

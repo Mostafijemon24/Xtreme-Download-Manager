@@ -2,15 +2,20 @@
 //! running app: loopback-only HTTP with a random bearer token in an owner-only file.
 //! The extension itself never sees the token.
 
+use crate::browser;
 use crate::core::{AddRequest, Core};
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
-use axum::routing::post;
+use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde_json::{json, Value};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+
+/// Fixed loopback port the extension uses to register its id when native messaging
+/// rejects it (wrong/random Chrome extension id). Only binds 127.0.0.1.
+pub const BOOTSTRAP_PORT: u16 = 18765;
 
 pub fn default_data_dir() -> PathBuf {
     #[cfg(target_os = "android")]
@@ -51,6 +56,47 @@ pub async fn start_server(core: Arc<Core>) -> anyhow::Result<u16> {
         let _ = axum::serve(listener, app).await;
     });
     Ok(port)
+}
+
+/// Let the browser extension introduce itself without native messaging (used when
+/// Chrome says the host is "forbidden" because the extension id isn't listed yet).
+pub async fn start_bootstrap(core: Arc<Core>) -> anyhow::Result<u16> {
+    let app = Router::new()
+        .route("/extension/ping", get(|| async { Json(json!({"ok": true, "app": "xdm"})) }))
+        .route("/extension/register", post(register_extension))
+        .with_state(core);
+    let mut bound = None;
+    for port in BOOTSTRAP_PORT..BOOTSTRAP_PORT + 10 {
+        match tokio::net::TcpListener::bind(("127.0.0.1", port)).await {
+            Ok(listener) => {
+                bound = Some((port, listener));
+                break;
+            }
+            Err(_) => continue,
+        }
+    }
+    let (port, listener) = bound.ok_or_else(|| anyhow::anyhow!("couldn't bind extension bootstrap port"))?;
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    Ok(port)
+}
+
+async fn register_extension(State(core): State<Arc<Core>>, Json(body): Json<Value>) -> Result<Json<Value>, StatusCode> {
+    let id = body["id"].as_str().unwrap_or("").trim();
+    if id.is_empty() {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    match browser::allow_chromium_extension(&core.paths.data_dir, id) {
+        Ok(added) => Ok(Json(json!({
+            "ok": true,
+            "added": added,
+            "id": id,
+            "retry_native": true,
+            "app_version": env!("CARGO_PKG_VERSION"),
+        }))),
+        Err(e) => Ok(Json(json!({"ok": false, "error": e}))),
+    }
 }
 
 pub fn remove_ipc_file(data_dir: &Path) {
@@ -151,14 +197,32 @@ pub async fn handle_message(core: &Arc<Core>, msg: Value) -> Value {
             let nz = |k: &str| msg[k].as_str().filter(|s| !s.is_empty()).map(String::from);
             let source = msg["source"].as_str().unwrap_or("browser").to_string();
             let lower = u.path().to_ascii_lowercase();
-            let needs_choice = source == "popup" || lower.ends_with(".m3u8") || lower.ends_with(".mpd") || msg["media"].is_object();
-            if needs_choice {
+            // Browser bar / link capture / intercept: never focus the main window.
+            let quiet = msg["quiet"].as_bool() == Some(true)
+                || matches!(source.as_str(), "bar" | "link" | "intercept" | "media");
+            let streamish = lower.ends_with(".m3u8")
+                || lower.ends_with(".mpd")
+                || msg["media"].is_object()
+                || msg["mime"].as_str().map(|m| m.starts_with("video/") || m.starts_with("audio/") || m.contains("mpegurl") || m.contains("dash+xml")).unwrap_or(false);
+            if !quiet && (source == "popup" || streamish) {
                 // Let the person pick a quality/format in the app.
                 core.emit(
                     "external-add",
                     json!({"url": url, "referrer": nz("referrer").or(nz("page_url")), "cookies": nz("cookies"), "user_agent": nz("user_agent"), "title": nz("page_title"), "analyze": true}),
                 );
                 return ack(true, false, "Opened in XDM");
+            }
+            if quiet && streamish {
+                return quiet_add_best(
+                    core,
+                    &id,
+                    &url,
+                    nz("referrer").or(nz("page_url")),
+                    nz("cookies"),
+                    nz("user_agent"),
+                    nz("page_title"),
+                )
+                .await;
             }
             let req = AddRequest {
                 url: url.clone(),
@@ -175,6 +239,9 @@ pub async fn handle_message(core: &Arc<Core>, msg: Value) -> Value {
             match core.add(req) {
                 Ok(did) => {
                     core.emit("download-added", json!({"id": did}));
+                    if quiet {
+                        core.notify("Download started", "XDM is downloading in the background.");
+                    }
                     ack(true, false, "")
                 }
                 Err(e) => ack(false, false, &e),
@@ -209,7 +276,219 @@ pub async fn handle_message(core: &Arc<Core>, msg: Value) -> Value {
             core.emit("media-detected", item);
             json!({"type": "detected_ack", "stored": true})
         }
+        // Quiet format list for the browser bar (IDM-style). Never opens the main window.
+        "list_formats" => list_formats(core, &msg, licensed).await,
+        // Start a chosen quality from the bar without focusing the app.
+        "pick_format" => pick_format(core, &msg, licensed),
         other => json!({"type": "error", "message": format!("Unknown message type '{other}'")}),
+    }
+}
+
+fn format_bytes_short(n: u64) -> String {
+    const U: [&str; 4] = ["B", "KB", "MB", "GB"];
+    let mut v = n as f64;
+    let mut i = 0usize;
+    while v >= 1024.0 && i < U.len() - 1 {
+        v /= 1024.0;
+        i += 1;
+    }
+    if i == 0 || v >= 10.0 {
+        format!("{} {}", v.round() as u64, U[i])
+    } else {
+        format!("{v:.1} {}", U[i])
+    }
+}
+
+/// Compact quality rows for the extension dropdown — one option per resolution / audio.
+fn compact_browser_formats(a: &crate::analysis::Analysis) -> Vec<Value> {
+    let Some(m) = a.media.as_ref() else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    let mut seen_h = std::collections::HashSet::<u32>::new();
+    let mut seen_audio = false;
+    for v in &m.variants {
+        let audio_only = v.kind == "audio";
+        let choices = if audio_only { &v.audio_outputs } else { &v.video_outputs };
+        let Some(choice) = choices.iter().find(|c| c.available) else {
+            continue;
+        };
+        if audio_only {
+            if seen_audio {
+                continue;
+            }
+            seen_audio = true;
+        } else if let Some(h) = v.height {
+            if !seen_h.insert(h) {
+                continue;
+            }
+        }
+        let mut label = v.label.clone();
+        if let Some(sz) = v.size {
+            label = format!("{label} · {}", format_bytes_short(sz));
+        }
+        out.push(json!({
+            "id": v.id,
+            "label": label,
+            "height": v.height,
+            "kind": v.kind,
+            "size": v.size,
+            "output": choice.ext,
+            "audio_only": audio_only,
+        }));
+    }
+    out
+}
+
+async fn list_formats(core: &Arc<Core>, msg: &Value, licensed: bool) -> Value {
+    let id = msg["id"].as_str().unwrap_or("").to_string();
+    let fail = |reason: &str| json!({"type": "list_formats_ack", "id": id, "ok": false, "reason": reason});
+    if !licensed {
+        return fail("XDM needs an active licence.");
+    }
+    let url = msg["url"].as_str().unwrap_or("").trim().to_string();
+    let Ok(u) = url::Url::parse(&url) else {
+        return fail("That link isn't valid.");
+    };
+    if !matches!(u.scheme(), "http" | "https") {
+        return fail("Only http and https links can be analysed.");
+    }
+    let nz = |k: &str| msg[k].as_str().filter(|s| !s.is_empty()).map(String::from);
+    // Reuse a fresh analysis of the same URL still sitting in memory (prefetch / re-open).
+    if let Some(existing) = {
+        let map = core.analyses.lock().unwrap();
+        map.values()
+            .filter(|a| a.input_url == url && a.media.as_ref().map(|m| !m.variants.is_empty()).unwrap_or(false))
+            .max_by_key(|a| a.id.clone())
+            .cloned()
+    } {
+        let formats = compact_browser_formats(&existing);
+        if !formats.is_empty() {
+            return json!({
+                "type": "list_formats_ack",
+                "id": id,
+                "ok": true,
+                "analysis_id": existing.id,
+                "title": existing.media.as_ref().and_then(|m| m.title.clone()).or(existing.page_title.clone()).unwrap_or_default(),
+                "formats": formats,
+            });
+        }
+    }
+    let a = core
+        .analyze(crate::analysis::AnalyzeRequest {
+            url,
+            referrer: nz("referrer").or(nz("page_url")),
+            cookies: nz("cookies"),
+            user_agent: nz("user_agent"),
+        })
+        .await;
+    if a.kind == "playlist" {
+        return fail("This is a playlist. Open XDM to pick which videos to download.");
+    }
+    if let Some(msg) = a.message.as_deref() {
+        if a.media.as_ref().map(|m| m.variants.is_empty()).unwrap_or(true) {
+            return fail(msg);
+        }
+    }
+    let formats = compact_browser_formats(&a);
+    if formats.is_empty() {
+        return fail(a.message.as_deref().unwrap_or("No downloadable qualities were found."));
+    }
+    json!({
+        "type": "list_formats_ack",
+        "id": id,
+        "ok": true,
+        "analysis_id": a.id,
+        "title": a.media.as_ref().and_then(|m| m.title.clone()).or(a.page_title.clone()).unwrap_or_default(),
+        "formats": formats,
+    })
+}
+
+fn pick_format(core: &Arc<Core>, msg: &Value, licensed: bool) -> Value {
+    let id = msg["id"].as_str().unwrap_or("").to_string();
+    let ack = |ok: bool, reason: &str| json!({"type": "pick_format_ack", "id": id, "ok": ok, "reason": reason});
+    if !licensed {
+        return ack(false, "XDM needs an active licence.");
+    }
+    let analysis_id = msg["analysis_id"].as_str().unwrap_or("").trim();
+    let variant_id = msg["variant_id"].as_str().unwrap_or("").trim();
+    let output = msg["output"].as_str().unwrap_or("").trim();
+    if analysis_id.is_empty() || variant_id.is_empty() || output.is_empty() {
+        return ack(false, "Pick a quality first.");
+    }
+    let audio_only = msg["audio_only"].as_bool().unwrap_or(false);
+    match core.add_media(analysis_id, variant_id, output, audio_only, None, None, None, true) {
+        Ok(did) => {
+            core.emit("download-added", json!({"id": did}));
+            core.notify("Download started", "XDM is downloading in the background.");
+            ack(true, "")
+        }
+        Err(e) => ack(false, &e),
+    }
+}
+
+/// Analyse a stream/page in the background and queue the best video quality — no UI.
+async fn quiet_add_best(
+    core: &Arc<Core>,
+    req_id: &str,
+    url: &str,
+    referrer: Option<String>,
+    cookies: Option<String>,
+    user_agent: Option<String>,
+    title: Option<String>,
+) -> Value {
+    let ack = |accepted: bool, reason: &str| {
+        json!({"type": "download_ack", "id": req_id, "accepted": accepted, "duplicate": false, "reason": reason})
+    };
+    let a = core
+        .analyze(crate::analysis::AnalyzeRequest {
+            url: url.to_string(),
+            referrer: referrer.clone(),
+            cookies: cookies.clone(),
+            user_agent: user_agent.clone(),
+        })
+        .await;
+    if a.kind == "playlist" {
+        return ack(false, "This is a playlist. Open XDM to pick videos.");
+    }
+    let formats = compact_browser_formats(&a);
+    let best = formats
+        .iter()
+        .find(|f| f["audio_only"].as_bool() != Some(true))
+        .or_else(|| formats.first());
+    let Some(best) = best else {
+        // Plain file URL — queue directly.
+        if a.kind == "file" {
+            return match core.add(AddRequest {
+                url: url.to_string(),
+                file_name: title,
+                referrer,
+                cookies,
+                user_agent,
+                source: Some("browser:bar".into()),
+                start: true,
+                ..Default::default()
+            }) {
+                Ok(did) => {
+                    core.emit("download-added", json!({"id": did}));
+                    core.notify("Download started", "XDM is downloading in the background.");
+                    ack(true, "")
+                }
+                Err(e) => ack(false, &e),
+            };
+        }
+        return ack(false, a.message.as_deref().unwrap_or("No downloadable stream was found. Play the video, then try again."));
+    };
+    let variant_id = best["id"].as_str().unwrap_or("");
+    let output = best["output"].as_str().unwrap_or("");
+    let audio_only = best["audio_only"].as_bool().unwrap_or(false);
+    match core.add_media(&a.id, variant_id, output, audio_only, title, None, None, true) {
+        Ok(did) => {
+            core.emit("download-added", json!({"id": did}));
+            core.notify("Download started", "XDM is downloading in the background.");
+            ack(true, "")
+        }
+        Err(e) => ack(false, &e),
     }
 }
 
@@ -281,6 +560,8 @@ pub fn run_native_host() -> i32 {
     };
     let data_dir = default_data_dir();
     let client = reqwest::Client::builder().no_proxy().timeout(std::time::Duration::from_secs(20)).build().unwrap();
+    // yt-dlp analysis for the browser quality dropdown often needs longer than a normal download ack.
+    let long_client = reqwest::Client::builder().no_proxy().timeout(std::time::Duration::from_secs(90)).build().unwrap();
     let mut stdin = std::io::stdin().lock();
     let mut stdout = std::io::stdout().lock();
     let mut browser = String::from("chromium");
@@ -293,12 +574,13 @@ pub fn run_native_host() -> i32 {
         if t == "ping" {
             m["browser"] = json!(browser);
         }
-        let mut reply = rt.block_on(forward(&client, &data_dir, &m));
+        let http = if matches!(t.as_str(), "list_formats" | "pick_format") { &long_client } else { &client };
+        let mut reply = rt.block_on(forward(http, &data_dir, &m));
         // The app isn't running. A download always starts it. So does the extension's first
         // greeting, unless that was turned off, so the browser is connected with nothing to
         // open by hand. Later pings never do: quitting XDM keeps it closed.
         let start = match t.as_str() {
-            "download" => true,
+            "download" | "list_formats" | "pick_format" => true,
             "hello" => autostart_allowed(&data_dir),
             _ => false,
         };
@@ -306,7 +588,7 @@ pub fn run_native_host() -> i32 {
             launch_app();
             for _ in 0..24 {
                 std::thread::sleep(std::time::Duration::from_millis(500));
-                reply = rt.block_on(forward(&client, &data_dir, &m));
+                reply = rt.block_on(forward(http, &data_dir, &m));
                 if reply.is_some() {
                     break;
                 }
@@ -316,6 +598,8 @@ pub fn run_native_host() -> i32 {
             "hello" => json!({"type": "hello_ack", "app_running": false, "app_version": env!("CARGO_PKG_VERSION"), "licensed": false, "intercept": {"enabled": false, "min_size_bytes": 0, "extensions": []}}),
             "ping" => json!({"type": "pong", "app_running": false, "licensed": false}),
             "download" => json!({"type": "download_ack", "id": msg["id"], "accepted": false, "duplicate": false, "reason": "XDM isn't running. Open the app and try again."}),
+            "list_formats" => json!({"type": "list_formats_ack", "id": msg["id"], "ok": false, "reason": "XDM isn't running. Open the app once."}),
+            "pick_format" => json!({"type": "pick_format_ack", "id": msg["id"], "ok": false, "reason": "XDM isn't running. Open the app once."}),
             _ => json!({"type": "error", "message": "XDM isn't running."}),
         });
         if write_msg(&mut stdout, &reply).is_err() {

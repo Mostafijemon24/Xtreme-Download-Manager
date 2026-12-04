@@ -20,6 +20,7 @@
     captureDownloads: true,
     contextMenu: true,
     mediaDetection: true,
+    floatingBar: true,
     notifyApp: true,
     captureMagnets: true,
     interceptOverride: false,
@@ -42,6 +43,7 @@
     $('captureDownloads').checked = s.captureDownloads !== false;
     $('contextMenu').checked = s.contextMenu !== false;
     $('mediaDetection').checked = s.mediaDetection !== false;
+    $('floatingBar').checked = s.floatingBar !== false;
     $('notifyApp').checked = s.notifyApp !== false;
     $('captureMagnets').checked = s.captureMagnets !== false;
     $('interceptOverride').checked = s.interceptOverride === true;
@@ -63,6 +65,7 @@
       captureDownloads: $('captureDownloads').checked,
       contextMenu: $('contextMenu').checked,
       mediaDetection: $('mediaDetection').checked,
+      floatingBar: $('floatingBar').checked,
       notifyApp: $('notifyApp').checked,
       captureMagnets: $('captureMagnets').checked,
       interceptOverride: $('interceptOverride').checked,
