@@ -154,6 +154,8 @@ impl Default for Settings {
         let dl = dirs::download_dir()
             .unwrap_or_else(|| dirs::home_dir().unwrap_or_default().join("Downloads"))
             .join("XDM");
+        #[cfg(target_os = "android")]
+        let dl = crate::android::env().map(|e| e.download_dir.clone()).unwrap_or(dl);
         Settings {
             download_dir: dl.to_string_lossy().into(),
             organize_by_category: true,

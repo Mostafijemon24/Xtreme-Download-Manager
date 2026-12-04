@@ -76,6 +76,18 @@ impl ProbeInfo {
 }
 
 fn find_tool(settings: &Settings, name: &str) -> Option<PathBuf> {
+    // Android: only the copies that ship inside the app can be run.
+    #[cfg(target_os = "android")]
+    {
+        let _ = settings;
+        return crate::android::tools().map(|t| if name == "ffprobe" { t.ffprobe } else { t.ffmpeg });
+    }
+    #[cfg(not(target_os = "android"))]
+    find_tool_on_computer(settings, name)
+}
+
+#[cfg(not(target_os = "android"))]
+fn find_tool_on_computer(settings: &Settings, name: &str) -> Option<PathBuf> {
     let mut cands: Vec<PathBuf> = vec![];
     if !settings.ffmpeg_path.trim().is_empty() {
         let p = PathBuf::from(settings.ffmpeg_path.trim());

@@ -13,6 +13,10 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 pub fn default_data_dir() -> PathBuf {
+    #[cfg(target_os = "android")]
+    if let Some(env) = crate::android::env() {
+        return env.data_dir.clone();
+    }
     dirs::data_dir().unwrap_or_else(|| dirs::home_dir().unwrap_or_default().join(".local/share")).join("XDM")
 }
 

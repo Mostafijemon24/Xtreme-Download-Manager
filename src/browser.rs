@@ -375,6 +375,11 @@ pub fn open_extensions_page(id: &str) -> Result<(), String> {
         std::process::Command::new(bin).arg(url).spawn().map_err(|e| e.to_string())?;
         let _ = app;
     }
+    #[cfg(target_os = "android")]
+    {
+        let _ = (app, url);
+        return Err("Browser extensions aren't available on Android. Use Share → XDM instead.".into());
+    }
     Ok(())
 }
 
@@ -393,6 +398,11 @@ pub fn reveal(path: &std::path::Path) -> Result<(), String> {
         let dir = if path.is_dir() { path.to_path_buf() } else { path.parent().map(|p| p.to_path_buf()).unwrap_or_default() };
         std::process::Command::new("xdg-open").arg(dir).spawn().map_err(|e| e.to_string())?;
     }
+    #[cfg(target_os = "android")]
+    {
+        let _ = path;
+        return Err("Opening the downloads folder from here isn't available on Android yet. Use a Files app.".into());
+    }
     Ok(())
 }
 
@@ -404,6 +414,12 @@ pub fn open_with_default_app(path: &std::path::Path) -> Result<(), String> {
     let r = std::process::Command::new("explorer").arg(path).spawn();
     #[cfg(target_os = "linux")]
     let r = std::process::Command::new("xdg-open").arg(path).spawn();
+    #[cfg(target_os = "android")]
+    {
+        let _ = path;
+        return Err("Opening a finished file from here isn't available on Android yet. Open it from your Files app.".into());
+    }
+    #[cfg(not(target_os = "android"))]
     r.map(|_| ()).map_err(|e| format!("Couldn't open the file: {e}"))
 }
 

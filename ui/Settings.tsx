@@ -1,8 +1,6 @@
 import { useEffect, useState } from "react";
 import { X, Plus, AppWindow, Bell, CheckCircle2, Clapperboard, Download, FolderOpen, Globe, Loader2, MonitorPlay, KeyRound, Magnet, Palette, PlugZap, RefreshCw, Save, Settings as SettingsIcon, AlertCircle, ExternalLink, Info, Puzzle } from "lucide-react";
 import { open } from "@tauri-apps/plugin-dialog";
-import { check } from "@tauri-apps/plugin-updater";
-import { relaunch } from "@tauri-apps/plugin-process";
 import { api, BrowserStatus, errText, fmtDate, Settings, YtdlpStatus } from "./api";
 import { ICON, Switch, useToast } from "./common";
 import { PageHead } from "./Views";
@@ -33,12 +31,22 @@ export function SettingsView({ licensingOn, onSettings }: { licensingOn: boolean
   const [tab, setTab] = useState<Tab>("general");
   const [s, setS] = useState<Settings | null>(null);
   const [dirty, setDirty] = useState(false);
-  useEffect(() => { api.getSettings().then(setS); }, []);
+  const [mobile, setMobile] = useState(false);
+  useEffect(() => {
+    api.getSettings().then(setS);
+    api.platformInfo().then((p) => setMobile(!!p.mobile)).catch(() => setMobile(false));
+  }, []);
   if (!s) return <div className="page" />;
   const up = (p: Partial<Settings>) => { setS({ ...s, ...p }); setDirty(true); };
   const saveAll = async (next = s) => {
     try { const r = await api.saveSettings(next); setS(r); setDirty(false); onSettings(r); toast("ok", "Settings saved"); } catch (e) { toast("bad", errText(e)); }
   };
+  const tabs = TABS.filter((t) => {
+    if (t.id === "license" && !licensingOn) return false;
+    // A phone has no browser extensions, login items or self-updating installers.
+    if (mobile && (t.id === "browsers" || t.id === "updates")) return false;
+    return true;
+  });
   return (
     <div className="page" data-testid="view-settings">
       <PageHead icon={<SettingsIcon />} title="Settings">
@@ -46,7 +54,7 @@ export function SettingsView({ licensingOn, onSettings }: { licensingOn: boolean
       </PageHead>
       <div className="settings-layout">
         <nav className="settings-nav">
-          {TABS.filter((t) => t.id !== "license" || licensingOn).map((t) => <button key={t.id} className={`nav-item ${tab === t.id ? "active" : ""}`} onClick={() => setTab(t.id)} data-testid={`settings-tab-${t.id}`}>{t.icon}{t.label}</button>)}
+          {tabs.map((t) => <button key={t.id} className={`nav-item ${tab === t.id ? "active" : ""}`} onClick={() => setTab(t.id)} data-testid={`settings-tab-${t.id}`}>{t.icon}{t.label}</button>)}
         </nav>
         <div>
           {tab === "general" && (
@@ -60,7 +68,8 @@ export function SettingsView({ licensingOn, onSettings }: { licensingOn: boolean
                 <Row title="Sort into folders by type" hint="Videos, Audio, Documents, Images, Archives, Applications and Other."><Switch on={s.organize_by_category} onChange={(v) => up({ organize_by_category: v })} /></Row>
                 <Row title="Resume unfinished downloads when XDM opens"><Switch on={s.auto_resume} onChange={(v) => up({ auto_resume: v })} /></Row>
                 <Row title="Notifications" hint="When a download finishes or fails."><Bell size={16} strokeWidth={1.75} /><Switch on={s.notifications} onChange={(v) => up({ notifications: v })} /></Row>
-                <Row title="Open XDM when I log in" hint="Starts in the background so browser downloads are caught."><Switch on={s.start_at_login} onChange={(v) => up({ start_at_login: v })} /></Row>
+                {!mobile && <Row title="Open XDM when I log in" hint="Starts in the background so browser downloads are caught."><Switch on={s.start_at_login} onChange={(v) => up({ start_at_login: v })} /></Row>}
+                {mobile && <div className="notice" style={{ marginTop: 8 }}><Info {...ICON} /><div>On a phone, send links to XDM with Android's Share sheet (Share → XDM). There is no browser extension on Android.</div></div>}
               </div>
             </div>
           )}
@@ -297,6 +306,9 @@ function UpdatesPanel() {
   const run = async () => {
     setState("Checking…");
     try {
+      // Loaded only when asked: these plugins aren't part of the Android build.
+      const { check } = await import("@tauri-apps/plugin-updater");
+      const { relaunch } = await import("@tauri-apps/plugin-process");
       const u = await check();
       if (!u) { setState("You have the latest version."); return; }
       setState(`Version ${u.version} is available. Downloading and checking its signature…`);

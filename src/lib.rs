@@ -1,6 +1,8 @@
 //! XDM — a professional download manager.
 
 pub mod analysis;
+#[cfg(target_os = "android")]
+pub mod android;
 pub mod browser;
 pub mod commands;
 pub mod core;
@@ -46,6 +48,7 @@ fn absolutize(p: std::path::PathBuf) -> std::path::PathBuf {
     }
 }
 
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     startup::install_panic_logger();
     let args: Vec<String> = std::env::args().collect();
@@ -66,24 +69,33 @@ pub fn run() {
     let test = mode.is_test();
     let data_dir = if test { std::env::temp_dir().join(format!("xdm-test-{}", uuid::Uuid::new_v4())) } else { ipc::default_data_dir() };
 
+    #[allow(unused_mut)]
     let mut builder = tauri::Builder::default();
-    if !test {
-        builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            if let Some(w) = app.get_webview_window("main") {
-                let _ = w.show();
-                let _ = w.unminimize();
-                let _ = w.set_focus();
-            }
-        }));
+    #[cfg(desktop)]
+    {
+        if !test {
+            builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+                if let Some(w) = app.get_webview_window("main") {
+                    let _ = w.show();
+                    let _ = w.unminimize();
+                    let _ = w.set_focus();
+                }
+            }));
+        }
+        builder = builder
+            .plugin(tauri_plugin_process::init())
+            .plugin(tauri_plugin_updater::Builder::new().build())
+            .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, Some(vec!["--background"])));
+    }
+    #[cfg(target_os = "android")]
+    {
+        builder = builder.plugin(android::plugin());
     }
     let mode2 = mode.clone();
     let app = builder
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_clipboard_manager::init())
-        .plugin(tauri_plugin_process::init())
-        .plugin(tauri_plugin_updater::Builder::new().build())
-        .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, Some(vec!["--background"])))
         .invoke_handler(tauri::generate_handler![
             commands::snapshot,
             commands::analyze,
@@ -146,8 +158,17 @@ pub fn run() {
             commands::selftest_probe,
             commands::selftest_finish,
             commands::screenshot_ready,
+            commands::platform_info,
+            commands::take_shared_links,
         ])
         .setup(move |app| {
+            // A phone app has no command line and no home folder: Android says where the
+            // app's data, its programs and the shared Download folder are.
+            #[cfg(target_os = "android")]
+            let data_dir = {
+                let _ = &data_dir;
+                android::init(app.handle())?
+            };
             let resource_dir = app.path().resource_dir().ok();
             let (core, notice) = startup::open_core(data_dir.clone(), resource_dir, mode2.clone())?;
             *core.startup_notice.lock().unwrap() = notice;
@@ -175,12 +196,13 @@ pub fn run() {
             if mode2.is_test() {
                 app.set_activation_policy(tauri::ActivationPolicy::Accessory);
             }
-            let mut wb = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
-                .title("XDM")
-                .inner_size(1280.0, 800.0)
-                .min_inner_size(980.0, 620.0)
-                .focused(!mode2.is_test())
-                .visible(!background || mode2.is_test());
+            #[allow(unused_mut)]
+            let mut wb = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()));
+            #[cfg(desktop)]
+            {
+                wb = wb.title("XDM").inner_size(1280.0, 800.0).min_inner_size(980.0, 620.0).focused(!mode2.is_test()).visible(!background || mode2.is_test());
+            }
+            let _ = background;
             #[cfg(target_os = "macos")]
             {
                 wb = wb.title_bar_style(tauri::TitleBarStyle::Overlay).hidden_title(true);
@@ -230,20 +252,26 @@ pub fn run() {
                     }
                 }
             });
+            #[cfg(target_os = "android")]
+            android::start_sync_loop(app.handle().clone(), core.clone());
             match &mode2 {
                 RunMode::Normal => {
                     // Zero-configuration browser integration: register with every browser on
                     // this computer now, then keep looking, so a browser installed while XDM
                     // is open is connected too.
-                    let dd = core.paths.data_dir.clone();
-                    ipc::write_host_prefs(&dd, core.settings().browser_autostart);
-                    std::thread::spawn(move || {
-                        browser::register_all(&dd);
-                        loop {
-                            std::thread::sleep(Duration::from_secs(120));
-                            browser::register_missing(&dd);
-                        }
-                    });
+                    // (Desktop browsers only; Android has no browser extensions to register with.)
+                    #[cfg(desktop)]
+                    {
+                        let dd = core.paths.data_dir.clone();
+                        ipc::write_host_prefs(&dd, core.settings().browser_autostart);
+                        std::thread::spawn(move || {
+                            browser::register_all(&dd);
+                            loop {
+                                std::thread::sleep(Duration::from_secs(120));
+                                browser::register_missing(&dd);
+                            }
+                        });
+                    }
                     let c = core.clone();
                     tauri::async_runtime::spawn(async move {
                         let _ = c.license.validate(&c.db).await;
@@ -280,6 +308,7 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while starting XDM");
 
+    #[cfg_attr(not(target_os = "macos"), allow(unused_variables))]
     app.run(move |handle, event| {
         // Started in the background (at login, or by a browser), the window stays hidden
         // until it is asked for: clicking the Dock icon is asking.

@@ -12,6 +12,8 @@ members = [".", "license-server"]
 [lib]
 name = "xdm_lib"
 path = "src/lib.rs"
+# cdylib/staticlib are what the Android app loads; rlib is what the desktop program links.
+crate-type = ["staticlib", "cdylib", "rlib"]
 
 [[bin]]
 name = "xdm"
@@ -25,10 +27,6 @@ tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
 tauri-plugin-notification = "2"
 tauri-plugin-clipboard-manager = "2"
-tauri-plugin-single-instance = "2"
-tauri-plugin-autostart = "2"
-tauri-plugin-updater = "2"
-tauri-plugin-process = "2"
 license-server = { path = "license-server" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -60,6 +58,17 @@ socket2 = { version = "0.6", features = ["all"] }
 if-addrs = "0.13"
 librqbit = { version = "9", default-features = false, features = ["rust-tls"] }
 keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust"] }
+
+# Desktop only: a phone has no login items, second instances or self-updating installers.
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+tauri-plugin-single-instance = "2"
+tauri-plugin-autostart = "2"
+tauri-plugin-updater = "2"
+tauri-plugin-process = "2"
+
+# Android only: unpacks the Python and FFmpeg program files that ship inside the app.
+[target.'cfg(target_os = "android")'.dependencies]
+zip = { version = "2", default-features = false, features = ["deflate"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

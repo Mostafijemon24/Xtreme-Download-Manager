@@ -20,3 +20,7 @@ No assets were generated with fal.ai.
 - yt-dlp (The Unlicense) — **not bundled**; the official release is downloaded on the person's request from `github.com/yt-dlp/yt-dlp`, checked against its published SHA-256 list and run as a separate program.
 - OmniGet (GPL-3.0) was looked at as a reference for which download features to offer. None of its code, text or artwork is used.
 - FFmpeg/FFprobe — **not bundled**; used from the system install. When bundling for distribution, ship an LGPL build and follow FFmpeg's licence terms.
+
+## Android video tools
+- On Android, Python 3.12, QuickJS, FFmpeg and FFprobe are bundled from [youtubedl-android](https://github.com/yausername/youtubedl-android) (GPL-3.0), via the Maven packages published by junkfood02. The Android app therefore ships under GPL-3.0 terms for those components; the rest of XDM remains original code.
+- yt-dlp itself is the official Unlicense release, copied into the APK and unpacked on first launch.

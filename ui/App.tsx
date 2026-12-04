@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import {
-  AlertCircle, AppWindow, Archive, ArrowDownToLine, CalendarDays, CheckCircle2, Combine, Download, File, FileText, Film, Gauge, History, Image, KeyRound, LayoutGrid, Link2, ListOrdered, Loader2, Music, Pause, Play, RotateCcw, Magnet, Radar, Search, Settings as SettingsIcon, Smartphone, Trash2, Wifi, Zap, Inbox, Clock, Info,
+  AlertCircle, AppWindow, Archive, PanelLeft, ArrowDownToLine, CalendarDays, CheckCircle2, Combine, Download, File, FileText, Film, Gauge, History, Image, KeyRound, LayoutGrid, Link2, ListOrdered, Loader2, Music, Pause, Play, RotateCcw, Magnet, Radar, Search, Settings as SettingsIcon, Smartphone, Trash2, Wifi, Zap, Inbox, Clock, Info,
 } from "lucide-react";
 import { api, Download as Dl, errText, fmtBytes, fmtSpeed, Settings, Snapshot } from "./api";
 import { ICON, Menu, MenuItem, ToastHost, useToast } from "./common";
@@ -75,6 +75,7 @@ function Shell() {
   const [settings, setSettings] = useState<Settings | null>(null);
   const [mode, setMode] = useState<string>("normal");
   const [notice, setNotice] = useState<string | null>(null);
+  const [navOpen, setNavOpen] = useState(false);
   const started = useRef(false);
   const promptRef = useRef(false);
   const addingRef = useRef(false);
@@ -98,6 +99,10 @@ function Shell() {
   useEffect(() => {
     const uns = [
       listen<AddPrefill & { title?: string }>("external-add", (e) => { setAdding({ ...e.payload, analyze: true }); }),
+      listen("shared-links", async () => {
+        const links = await api.takeSharedLinks().catch(() => [] as string[]);
+        if (links[0]) setAdding({ url: links[0], analyze: true });
+      }),
       listen<{ view?: string }>("show-window", (e) => { if (e.payload.view === "license" && licensingOn) setShowLicense(true); }),
       listen<{ id: number }>("select-download", (e) => { setView("all"); setSelected(e.payload.id); }),
       listen<{ id: number }>("download-added", () => toast("info", "A download arrived from your browser")),
@@ -187,8 +192,8 @@ function Shell() {
   const running = !!sel && RUNNING.includes(sel.status);
 
   return (
-    <div className={`app ${isMac ? "mac" : ""}`}>
-      <aside className="sidebar" data-testid="sidebar">
+    <div className={`app ${isMac ? "mac" : ""} ${navOpen ? "nav-open" : ""}`} onClick={(e) => { if (navOpen && (e.target as HTMLElement).classList.contains("app")) setNavOpen(false); }}>
+      <aside className="sidebar" data-testid="sidebar" onClick={(e) => e.stopPropagation()}>
         <div className="sidebar-top" data-tauri-drag-region>
           <div className="brand" title="XDM Manager — Extreme Download Manager"><div className="brand-mark"><Download size={14} strokeWidth={2.25} /></div>XDM</div>
         </div>
@@ -197,7 +202,7 @@ function Shell() {
             <div className="nav-group" key={g.group}>
               <div className="nav-label">{g.group}</div>
               {g.items.map((n) => (
-                <button key={n.id} className={`nav-item ${view === n.id ? "active" : ""}`} data-testid={`nav-${n.id}`} data-main={g.group === "Downloads" ? "1" : undefined} onClick={() => setView(n.id)} title={n.label}>
+                <button key={n.id} className={`nav-item ${view === n.id ? "active" : ""}`} data-testid={`nav-${n.id}`} data-main={g.group === "Downloads" ? "1" : undefined} onClick={() => { setView(n.id); setNavOpen(false); }} title={n.label}>
                   {n.icon}<span>{n.label}</span>
                   {counts[n.id] ? <span className={`count ${n.id === "downloading" ? "live" : ""}`}>{counts[n.id]}</span> : null}
                 </button>
@@ -206,9 +211,11 @@ function Shell() {
           ))}
         </nav>
       </aside>
+      {navOpen && <button className="nav-backdrop" aria-label="Close menu" onClick={() => setNavOpen(false)} />}
 
       <div className="main">
         <header className="toolbar" data-tauri-drag-region data-testid="toolbar">
+          <button className="tool menu-btn" data-testid="tb-menu" title="Menu" aria-label="Menu" onClick={() => setNavOpen((v) => !v)}><PanelLeft {...ICON} /></button>
           <button className="tool primary" data-testid="tb-add" title="Add a download link (or paste one)" onClick={() => guard() && setAdding(null)}><Link2 {...ICON} />Add URL</button>
           <div className="sep" />
           <button className="tool" data-testid="tb-start" title={sel ? "Start the selected download" : "Start all waiting downloads"} onClick={onStart} disabled={running}><Play {...ICON} />Start</button>
