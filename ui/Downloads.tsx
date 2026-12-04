@@ -105,7 +105,7 @@ export function DownloadTable({ items, selected, onSelect, queues, ifaceKinds, o
                   onDoubleClick={() => d.status === "completed" && openFile(d)}
                   onContextMenu={(e) => { e.preventDefault(); onSelect(d.id); setMenu({ x: e.clientX, y: e.clientY, d }); }}
                 >
-                  <td>
+                  <td data-col="name">
                     <div className="name-cell">
                       <FileIcon category={d.category} />
                       <div className="name-text">
@@ -114,18 +114,18 @@ export function DownloadTable({ items, selected, onSelect, queues, ifaceKinds, o
                       </div>
                     </div>
                   </td>
-                  <td>{typeLabel(d)}</td>
-                  <td>{fmtBytes(d.size)}</td>
-                  <td>
+                  <td data-col="type">{typeLabel(d)}</td>
+                  <td data-col="size">{fmtBytes(d.size)}</td>
+                  <td data-col="prog">
                     <div className="prog" title={`${fmtBytes(d.downloaded)} of ${fmtBytes(d.size)}`}>
                       <div className={`bar ${cls}`}><i style={{ width: `${(p * 100).toFixed(1)}%` }} /></div>
                       <span className="pct">{d.size || d.status === "completed" || d.stage_progress != null ? `${Math.floor(p * 100)}%` : fmtBytes(d.downloaded)}</span>
                     </div>
                   </td>
-                  <td>{d.status === "downloading" || d.status === "processing" ? fmtSpeed(d.speed) : "—"}</td>
-                  <td>{d.status === "downloading" ? fmtEta(d.eta_secs) : "—"}</td>
-                  <td><StatusPill d={d} /></td>
-                  <td>
+                  <td data-col="speed">{d.status === "downloading" || d.status === "processing" ? fmtSpeed(d.speed) : "—"}</td>
+                  <td data-col="eta">{d.status === "downloading" ? fmtEta(d.eta_secs) : "—"}</td>
+                  <td data-col="status"><StatusPill d={d} /></td>
+                  <td data-col="net">
                     {nets.length ? (
                       <span className="netcell" title={nets.join(", ")}>
                         {nets.slice(0, 2).map((n) => <NetIcon key={n} kind={ifaceKinds[n] ?? "other"} />)}
@@ -133,8 +133,8 @@ export function DownloadTable({ items, selected, onSelect, queues, ifaceKinds, o
                       </span>
                     ) : <span className="muted">—</span>}
                   </td>
-                  <td>
-                    <button className="btn ghost icon sm" title="Actions" aria-label="Actions" data-testid={`actions-${d.id}`} onClick={(e) => { e.stopPropagation(); onSelect(d.id); const r = (e.currentTarget as HTMLElement).getBoundingClientRect(); setMenu({ x: r.right - 220, y: r.bottom + 4, d }); }}>
+                  <td data-col="act">
+                    <button className="btn ghost icon sm" title="Actions" aria-label="Actions" data-testid={`actions-${d.id}`} onClick={(e) => { e.stopPropagation(); onSelect(d.id); const r = (e.currentTarget as HTMLElement).getBoundingClientRect(); setMenu({ x: Math.max(8, r.right - 220), y: r.bottom + 4, d }); }}>
                       <MoreHorizontal {...ICON} />
                     </button>
                   </td>
