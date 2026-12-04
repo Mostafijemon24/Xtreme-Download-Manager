@@ -1,0 +1,26 @@
+# Flatpak manifest: packages the .deb produced by `tauri build --bundles deb`.
+app-id: com.xdmmanager.xdm
+runtime: org.gnome.Platform
+runtime-version: "46"
+sdk: org.gnome.Sdk
+command: xdm
+finish-args:
+  - --share=network
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --device=dri
+  - --filesystem=xdg-download
+  - --talk-name=org.freedesktop.Notifications
+  - --talk-name=org.freedesktop.secrets
+modules:
+  - name: xdm
+    buildsystem: simple
+    sources:
+      - type: file
+        path: ../../target/release/bundle/deb/XDM_1.0.0_amd64.deb
+        dest-filename: xdm.deb
+    build-commands:
+      - ar -x xdm.deb && tar -xf data.tar.gz
+      - install -Dm755 usr/bin/xdm /app/bin/xdm
+      - cp -r usr/share /app/

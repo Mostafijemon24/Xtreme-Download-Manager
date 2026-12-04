@@ -1,0 +1,3 @@
+Python 3.12 + QuickJS and FFmpeg/FFprobe come from youtubedl-android 0.18.1
+(https://github.com/yausername/youtubedl-android), GPL-3.0.
+yt-dlp is the official release (Unlicense): https://github.com/yt-dlp/yt-dlp
