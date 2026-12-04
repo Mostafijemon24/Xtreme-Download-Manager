@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>XDM Manager Integration — Settings</title>
+  <link rel="stylesheet" href="popup.css">
+  <link rel="stylesheet" href="options.css">
+</head>
+<body>
+  <main class="options">
+    <div class="brand">
+      <span class="brand__logo" data-icon="logo"></span>
+      <span class="brand__name">XDM Manager Integration</span>
+      <span class="brand__version" id="extVersion"></span>
+    </div>
+    <p class="options__intro">Choose how this browser works with the XDM app.</p>
+
+    <section class="card">
+      <h2 class="card__title">Download capture</h2>
+      <p class="card__hint" id="appDefaults">Connect to XDM to see the app's own capture settings.</p>
+      <label class="toggle-row" for="captureDownloads">
+        <span class="toggle-row__text">
+          <span class="toggle-row__title">Capture downloads</span>
+          <span class="toggle-row__hint">Send browser downloads to XDM while the app is running.</span>
+        </span>
+        <input type="checkbox" class="switch" id="captureDownloads" role="switch">
+      </label>
+      <label class="toggle-row" for="notifyApp">
+        <span class="toggle-row__text">
+          <span class="toggle-row__title">Show detected media in XDM</span>
+          <span class="toggle-row__hint">When a video, audio or file is found on a page, XDM lists it and offers a download. Nothing downloads until you choose.</span>
+        </span>
+        <input type="checkbox" class="switch" id="notifyApp" role="switch">
+      </label>
+      <label class="toggle-row" for="captureMagnets">
+        <span class="toggle-row__text">
+          <span class="toggle-row__title">Capture magnet links</span>
+          <span class="toggle-row__hint">Clicking a magnet link opens it in XDM's torrent downloader.</span>
+        </span>
+        <input type="checkbox" class="switch" id="captureMagnets" role="switch">
+      </label>
+      <label class="toggle-row" for="interceptOverride">
+        <span class="toggle-row__text">
+          <span class="toggle-row__title">Use my own rules in this browser</span>
+          <span class="toggle-row__hint">When off, the size and file types set in XDM are used.</span>
+        </span>
+        <input type="checkbox" class="switch" id="interceptOverride" role="switch">
+      </label>
+      <div class="field">
+        <label for="minSizeMB">Only capture files of at least (MB)</label>
+        <input type="number" id="minSizeMB" min="0" max="1000000" step="0.1" inputmode="decimal">
+      </div>
+      <div class="field">
+        <label for="extensions">Always capture these file types</label>
+        <textarea id="extensions" spellcheck="false" placeholder="zip, exe, dmg, mp4"></textarea>
+        <span class="card__hint">Separate with commas or spaces. Files of these types are captured even when their size isn't known yet.</span>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2 class="card__title">Menus and media</h2>
+      <label class="toggle-row" for="contextMenu">
+        <span class="toggle-row__text">
+          <span class="toggle-row__title">Right-click menu</span>
+          <span class="toggle-row__hint">Show "Download with XDM" on links, images, video and audio.</span>
+        </span>
+        <input type="checkbox" class="switch" id="contextMenu" role="switch">
+      </label>
+      <label class="toggle-row" for="mediaDetection">
+        <span class="toggle-row__text">
+          <span class="toggle-row__title">Find media on pages</span>
+          <span class="toggle-row__hint">List video and audio found on the page in the toolbar button.</span>
+        </span>
+        <input type="checkbox" class="switch" id="mediaDetection" role="switch">
+      </label>
+    </section>
+
+    <div class="actions">
+      <button type="button" class="button button--primary" id="saveButton">Save</button>
+      <button type="button" class="button" id="resetButton">Restore defaults</button>
+      <span class="saved" id="savedText" role="status" aria-live="polite"></span>
+    </div>
+  </main>
+  <script src="icons.js"></script>
+  <script src="options.js"></script>
+</body>
+</html>

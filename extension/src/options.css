@@ -1,0 +1,31 @@
+/* Settings page; builds on popup.css. */
+body { width: auto; }
+.options { max-width: 560px; margin: 0 auto; padding: 32px 16px; }
+.options .brand { margin-bottom: 8px; }
+.options__intro { margin: 0 0 24px; color: var(--muted); }
+.card {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 16px;
+  margin-bottom: 16px;
+  background: var(--bg);
+}
+.card__title { margin: 0 0 8px; font-size: 14px; font-weight: 600; }
+.card__hint { margin: 0 0 8px; color: var(--muted); font-size: 12px; }
+.field { display: flex; flex-direction: column; gap: 4px; margin-top: 16px; }
+.field label { font-weight: 500; }
+.field input[type="number"], .field textarea {
+  font: inherit;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 8px;
+}
+.field input[type="number"] { width: 128px; }
+.field textarea { min-height: 96px; resize: vertical; }
+.field input:disabled, .field textarea:disabled { opacity: 0.5; }
+.field input:focus-visible, .field textarea:focus-visible { outline: 2px solid var(--primary); outline-offset: 0; }
+.actions { display: flex; align-items: center; gap: 16px; }
+.actions .button--primary { width: auto; }
+.saved { color: var(--ok-dot); font-size: 12px; }

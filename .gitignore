@@ -1,0 +1,19 @@
+node_modules/
+dist/
+target/
+gen/schemas/
+keys/
+license-server/dev-data/
+extension/signing/
+extension/dist/
+shots/
+.DS_Store
+# Never commit keys or credentials, wherever they are.
+*.key
+*.pem
+*.p12
+*.pfx
+*.jks
+*.keystore
+.env
+.env.*

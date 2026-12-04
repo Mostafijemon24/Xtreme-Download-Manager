@@ -1,0 +1,250 @@
+{
+ "version": 1,
+ "values": [
+  {
+   "name": "connections per download",
+   "group": "engine",
+   "value": 8,
+   "source": "IDMan.exe 0x5006b7 (MaxConnectionsNumber default 8)"
+  },
+  {
+   "name": "max connections",
+   "group": "engine",
+   "value": 32,
+   "source": "Core::save_settings clamp"
+  },
+  {
+   "name": "downloads at the same time",
+   "group": "engine",
+   "value": 3,
+   "estimated": true,
+   "source": "XDM Settings::default (default not found in IDMan.exe)"
+  },
+  {
+   "name": "minimum split segment",
+   "group": "engine",
+   "value": 256,
+   "unit": "KiB",
+   "source": "XDM engine::MIN_SPLIT (not found in IDMan.exe)"
+  },
+  {
+   "name": "minimum size for multi-part",
+   "group": "engine",
+   "value": 1,
+   "unit": "MiB",
+   "source": "engine::MIN_SEGMENTED_SIZE"
+  },
+  {
+   "name": "retries per connection",
+   "group": "engine",
+   "value": 8,
+   "estimated": true,
+   "source": "XDM Settings::default (default not found in IDMan.exe)"
+  },
+  {
+   "name": "retry backoff base",
+   "group": "engine",
+   "value": 0.5,
+   "unit": "s",
+   "source": "segment_worker"
+  },
+  {
+   "name": "retry backoff cap",
+   "group": "engine",
+   "value": 30,
+   "unit": "s",
+   "source": "segment_worker"
+  },
+  {
+   "name": "connect timeout",
+   "group": "engine",
+   "value": 15,
+   "unit": "s",
+   "source": "net::build_client"
+  },
+  {
+   "name": "no-data timeout (connection restart)",
+   "group": "engine",
+   "value": 30,
+   "unit": "s",
+   "source": "IDMan.exe sub_5935b0 cmp 0x1e at 0x593c03/0x593fe7; sub_569900"
+  },
+  {
+   "name": "redirect limit",
+   "group": "engine",
+   "value": 10,
+   "source": "net::build_client"
+  },
+  {
+   "name": "disk space margin",
+   "group": "engine",
+   "value": 10240000,
+   "unit": "bytes",
+   "source": "installer sub_401000(0x9c4000) at 0x401a83"
+  },
+  {
+   "name": "ui refresh",
+   "group": "interface",
+   "value": 500,
+   "unit": "ms",
+   "source": "lib.rs tick loop"
+  },
+  {
+   "name": "progress saved every",
+   "group": "engine",
+   "value": 2,
+   "unit": "s",
+   "source": "lib.rs tick loop"
+  },
+  {
+   "name": "hybrid minimum interfaces",
+   "group": "network",
+   "value": 2,
+   "source": "NetManager::paths_for_mode"
+  },
+  {
+   "name": "interface failures before failover",
+   "group": "network",
+   "value": 3,
+   "source": "NetManager::report_failure"
+  },
+  {
+   "name": "interface down time",
+   "group": "network",
+   "value": 30,
+   "unit": "s",
+   "source": "NetManager::report_failure"
+  },
+  {
+   "name": "latency probe interval",
+   "group": "network",
+   "value": 60,
+   "unit": "s",
+   "source": "lib.rs"
+  },
+  {
+   "name": "mobile data limit",
+   "group": "network",
+   "value": 2048,
+   "unit": "MB/month",
+   "estimated": true,
+   "source": "Settings::mobile_limit_mb"
+  },
+  {
+   "name": "h264 crf",
+   "group": "media",
+   "value": 20,
+   "estimated": true,
+   "source": "media::plan"
+  },
+  {
+   "name": "aac bitrate",
+   "group": "media",
+   "value": 192,
+   "unit": "kb/s",
+   "estimated": true,
+   "source": "media::plan"
+  },
+  {
+   "name": "opus bitrate",
+   "group": "media",
+   "value": 128,
+   "unit": "kb/s",
+   "estimated": true,
+   "source": "media::plan"
+  },
+  {
+   "name": "output duration tolerance",
+   "group": "media",
+   "value": 90,
+   "unit": "%",
+   "source": "Core::run_media"
+  },
+  {
+   "name": "torrent max pieces target",
+   "group": "magnet",
+   "value": 1500,
+   "source": "torrent::piece_length_for"
+  },
+  {
+   "name": "entitlement lifetime",
+   "group": "license",
+   "value": 3,
+   "unit": "days",
+   "source": "license_server::ServerConfig::new"
+  },
+  {
+   "name": "revalidation interval",
+   "group": "license",
+   "value": 6,
+   "unit": "h",
+   "source": "lib.rs"
+  },
+  {
+   "name": "active devices per licence",
+   "group": "license",
+   "value": 1,
+   "source": "license-server partial unique index"
+  },
+  {
+   "name": "trial length",
+   "group": "license",
+   "value": 14,
+   "unit": "days",
+   "source": "license-server"
+  },
+  {
+   "name": "rate limit",
+   "group": "license",
+   "value": 60,
+   "unit": "req/min",
+   "source": "ServerConfig::new"
+  },
+  {
+   "name": "browser connected window",
+   "group": "browser",
+   "value": 75,
+   "unit": "s",
+   "source": "browser::CONNECTED_WINDOW_SECS"
+  },
+  {
+   "name": "capture minimum size",
+   "group": "browser",
+   "value": 1024,
+   "unit": "KB",
+   "estimated": true,
+   "source": "Settings::intercept_min_size_kb"
+  },
+  {
+   "name": "double-click finished file",
+   "group": "controls",
+   "value": "show in folder",
+   "source": "Downloads.tsx onDoubleClick"
+  },
+  {
+   "name": "row actions",
+   "group": "controls",
+   "value": "right-click or ⋯ menu",
+   "source": "Downloads.tsx"
+  },
+  {
+   "name": "long no-data timeout (mode 2)",
+   "group": "engine",
+   "value": 300,
+   "unit": "s",
+   "source": "IDMan.exe 0x5951e8 (0x12c when field +0x14c == 2); not used: mode unknown"
+  },
+  {
+   "name": "per-server connection limits",
+   "group": "engine",
+   "value": true,
+   "source": "IDMan.exe registry key Software\\DownloadManager\\MCN\\<server> (0x731d24)"
+  },
+  {
+   "name": "licences per computer",
+   "group": "license",
+   "value": 1,
+   "source": "IDMan.exe message 0x721730"
+  }
+ ]
+}

@@ -1,0 +1,8 @@
+test internet_archive_mp4_and_mp3 ... Archive variants: [("480p · Popeye_forPresident.mpeg", Some("mpeg2video"), Some("mp2"), Some(179044352)), ("300p · Popeye_forPresident.ogv", Some("theora"), Some("vorbis"), Some(26138707)), ("240p · Popeye_forPresident_512kb.mp4", Some("h264"), Some("aac"), Some(26989036))]
+MP4: popeye.mp4 Some(("h264", Some(240))) Some("aac") Some(370.303637)s sha256=Some("07d88773c9a5f7cc5cd3caa687079da50fdfc5ba967d04ca529ebc8f55ea28c3")
+MP3: popeye-audio.mp3 Some("mp3") Some(370.176)s
+test wikimedia_commons_video_and_audio ... Commons variants: [("2250p · Original upload", Some("vp8"), Some("vorbis")), ("1080p · Transcode", Some("vp9"), Some("opus")), ("480p · Transcode", Some("vp9"), Some("opus")), ("360p · Transcode", Some("mpeg4"), Some("mp3")), ("240p · Transcode", Some("vp9"), Some("opus"))]
+WebM: bbb-240p.webm Some(("vp9", Some(240))) Some("opus") Some(634.571)s media_ok
+M4A: bbb-audio.m4a Some("aac") Some(634.153333)s
+test youtube_link_is_recognised_not_faked ... kind=unsupported title=Some("Ke Bole Manush More । কে বলে ম\u{9be}ন\u{9c1}ষ মরে । Bangla Folk Song | স\u{9be}ধক স\u{9be}য\u{9bc}েম #ক\u{9c1}টি মনস\u{9c1}র") author=Some("Ronger Gaan")
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 105.96s

@@ -1,0 +1,7 @@
+{
+  "name": "com.xdmmanager.host",
+  "description": "XDM browser integration",
+  "path": "/usr/bin/xdm",
+  "type": "stdio",
+  "allowed_extensions": ["xdm@xdmmanager.app"]
+}
