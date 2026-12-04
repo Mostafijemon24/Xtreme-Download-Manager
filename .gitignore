@@ -17,3 +17,8 @@ shots/
 *.keystore
 .env
 .env.*
+
+# Machine-local Android / Tauri paths (regenerated on build)
+gen/android/tauri.settings.gradle
+gen/android/local.properties
+gen/android/**/local.properties
