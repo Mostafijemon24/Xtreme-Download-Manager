@@ -8,6 +8,7 @@
  *   dist/chromium/        unpacked Chromium build (Chrome, Edge, Brave, Opera, Vivaldi) with "key"
  *   dist/firefox/         unpacked Firefox build (MV3, background.scripts)
  *   dist/safari-source/   Chromium build without "key", input for xcrun safari-web-extension-converter
+ *   dist/packages/xdm-chromium-<v>.zip         Load unpacked (includes "key" → fixed ID)
  *   dist/packages/xdm-chromium-store-<v>.zip   Chrome Web Store / Edge Add-ons upload ("key" removed)
  *   dist/packages/xdm-firefox-<v>.zip          addons.mozilla.org upload (becomes a signed .xpi)
  *
@@ -405,11 +406,14 @@ function main() {
   const pkgDir = path.join(DIST, 'packages');
   fs.rmSync(pkgDir, { recursive: true, force: true });
   fs.mkdirSync(pkgDir, { recursive: true });
+  // Load-unpacked zip keeps "key" so every install gets the same Chromium ID.
   // Store uploads must not carry "key": the stores assign their own IDs.
   const storeDir = assemble('.chromium-store', withoutKey(chromium));
   const v = chromium.version;
+  const loadZip = path.join(pkgDir, `xdm-chromium-${v}.zip`);
   const chromeZip = path.join(pkgDir, `xdm-chromium-store-${v}.zip`);
   const firefoxZip = path.join(pkgDir, `xdm-firefox-${v}.zip`);
+  const n0 = writeZip(loadZip, chromiumDir);
   const n1 = writeZip(chromeZip, storeDir);
   const n2 = writeZip(firefoxZip, firefoxDir);
   fs.rmSync(storeDir, { recursive: true, force: true });
@@ -417,7 +421,8 @@ function main() {
   log(`  dist/chromium/          (extension ID ${chromiumIdFromKey(chromium.key)})`);
   log('  dist/firefox/          (gecko id ' + firefox.browser_specific_settings.gecko.id + ')');
   log('  dist/safari-source/    (no "key"; input for xcrun safari-web-extension-converter)');
-  log(`  dist/packages/${path.basename(chromeZip)}  (${n1} files)`);
+  log(`  dist/packages/${path.basename(loadZip)}  (${n0} files, Load unpacked)`);
+  log(`  dist/packages/${path.basename(chromeZip)}  (${n1} files, store upload only)`);
   log(`  dist/packages/${path.basename(firefoxZip)}  (${n2} files)`);
   return finish();
 }

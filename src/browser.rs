@@ -177,7 +177,80 @@ fn unstable_location(exe: &std::path::Path) -> bool {
     cfg!(target_os = "macos") && (s.starts_with("/Volumes/") || s.contains("/AppTranslocation/"))
 }
 
-fn manifest_json(b: &BrowserDef) -> serde_json::Value {
+fn origins_file(data_dir: &std::path::Path) -> PathBuf {
+    data_dir.join("chromium_origins.json")
+}
+
+/// Chrome extension IDs are 32 characters from a–p (base16 with a shifted alphabet).
+pub fn valid_chromium_extension_id(id: &str) -> bool {
+    id.len() == 32 && id.bytes().all(|b| matches!(b, b'a'..=b'p'))
+}
+
+fn load_extra_chromium_ids(data_dir: &std::path::Path) -> Vec<String> {
+    let Ok(s) = std::fs::read_to_string(origins_file(data_dir)) else {
+        return Vec::new();
+    };
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(&s) else {
+        return Vec::new();
+    };
+    v["ids"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|x| x.as_str().map(str::to_string))
+        .filter(|id| valid_chromium_extension_id(id) && id != CHROMIUM_EXTENSION_ID)
+        .collect()
+}
+
+fn chromium_allowed_origins(data_dir: &std::path::Path) -> Vec<String> {
+    let mut ids = vec![CHROMIUM_EXTENSION_ID.to_string()];
+    for id in load_extra_chromium_ids(data_dir) {
+        if !ids.iter().any(|x| x == &id) {
+            ids.push(id);
+        }
+    }
+    ids.into_iter().map(|id| format!("chrome-extension://{id}/")).collect()
+}
+
+/// Remember a Chromium extension id (e.g. Load unpacked without the release key) and
+/// rewrite native-messaging manifests so that browser can connectNative.
+pub fn allow_chromium_extension(data_dir: &std::path::Path, id: &str) -> Result<bool, String> {
+    let id = id.trim();
+    if !valid_chromium_extension_id(id) {
+        return Err("That isn't a valid Chrome extension id.".into());
+    }
+    if id == CHROMIUM_EXTENSION_ID {
+        // Already always allowed; still refresh manifests so a fresh install connects.
+        register_all(data_dir);
+        return Ok(false);
+    }
+    let mut ids = load_extra_chromium_ids(data_dir);
+    if ids.iter().any(|x| x == id) {
+        register_all(data_dir);
+        return Ok(false);
+    }
+    if ids.len() >= 32 {
+        return Err("Too many browser extensions are already registered with XDM.".into());
+    }
+    ids.push(id.to_string());
+    let body = serde_json::json!({"ids": ids});
+    let path = origins_file(data_dir);
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    let tmp = path.with_extension("json.tmp");
+    std::fs::write(&tmp, body.to_string()).map_err(|e| e.to_string())?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600));
+    }
+    std::fs::rename(&tmp, &path).map_err(|e| e.to_string())?;
+    register_all(data_dir);
+    Ok(true)
+}
+
+fn manifest_json(b: &BrowserDef, data_dir: &std::path::Path) -> serde_json::Value {
     let mut m = serde_json::json!({
         "name": HOST_NAME,
         "description": "XDM browser integration",
@@ -187,22 +260,22 @@ fn manifest_json(b: &BrowserDef) -> serde_json::Value {
     if b.firefox {
         m["allowed_extensions"] = serde_json::json!([FIREFOX_EXTENSION_ID]);
     } else {
-        m["allowed_origins"] = serde_json::json!([format!("chrome-extension://{CHROMIUM_EXTENSION_ID}/")]);
+        m["allowed_origins"] = serde_json::json!(chromium_allowed_origins(data_dir));
     }
     m
 }
 
-fn manifest_current(dir: &std::path::Path, b: &BrowserDef) -> bool {
-    std::fs::read_to_string(dir.join(format!("{HOST_NAME}.json"))).ok().and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok()).map(|v| v == manifest_json(b)).unwrap_or(false)
+fn manifest_current(dir: &std::path::Path, b: &BrowserDef, data_dir: &std::path::Path) -> bool {
+    std::fs::read_to_string(dir.join(format!("{HOST_NAME}.json"))).ok().and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok()).map(|v| v == manifest_json(b, data_dir)).unwrap_or(false)
 }
 
 pub fn host_registered(b: &BrowserDef, data_dir: &std::path::Path) -> bool {
     let dirs = manifest_dirs(b, data_dir);
-    !dirs.is_empty() && dirs.iter().all(|d| manifest_current(d, b))
+    !dirs.is_empty() && dirs.iter().all(|d| manifest_current(d, b, data_dir))
 }
 
-fn write_manifests(b: &BrowserDef, dirs: &[PathBuf]) -> Result<(), String> {
-    let body = serde_json::to_string_pretty(&manifest_json(b)).unwrap();
+fn write_manifests(b: &BrowserDef, dirs: &[PathBuf], data_dir: &std::path::Path) -> Result<(), String> {
+    let body = serde_json::to_string_pretty(&manifest_json(b, data_dir)).unwrap();
     for dir in dirs {
         std::fs::create_dir_all(dir).map_err(|e| format!("Couldn't prepare {}: {e}", b.name))?;
         std::fs::write(dir.join(format!("{HOST_NAME}.json")), &body).map_err(|e| format!("Couldn't register with {}: {e}", b.name))?;
@@ -221,7 +294,7 @@ pub fn register(b: &BrowserDef, data_dir: &std::path::Path) -> Result<(), String
         let main = if cfg!(target_os = "macos") { b.mac_dirs.first() } else { b.linux_dirs.first() };
         dirs.extend(main.map(|d| home().join(d)));
     }
-    write_manifests(b, &dirs)?;
+    write_manifests(b, &dirs, data_dir)?;
     #[cfg(target_os = "windows")]
     if let Some(p) = dirs.first().map(|d| d.join(format!("{HOST_NAME}.json"))) {
         for key in b.win_keys {
@@ -443,21 +516,36 @@ mod tests {
 
     #[test]
     fn manifest_names_the_right_extension() {
+        let data = tempfile::tempdir().unwrap();
         let chrome = BROWSERS.iter().find(|b| b.id == "chrome").unwrap();
         let firefox = BROWSERS.iter().find(|b| b.id == "firefox").unwrap();
-        let c = manifest_json(chrome);
+        let c = manifest_json(chrome, data.path());
         assert_eq!(c["name"], HOST_NAME);
         assert_eq!(c["type"], "stdio");
         assert_eq!(c["allowed_origins"][0], format!("chrome-extension://{CHROMIUM_EXTENSION_ID}/"));
         assert!(c.get("allowed_extensions").is_none());
-        let f = manifest_json(firefox);
+        let f = manifest_json(firefox, data.path());
         assert_eq!(f["allowed_extensions"][0], FIREFOX_EXTENSION_ID);
         assert!(f.get("allowed_origins").is_none());
         // Written and read back, it counts as current; a manifest for another program doesn't.
         let dir = tempfile::tempdir().unwrap();
-        write_manifests(chrome, &[dir.path().to_path_buf()]).unwrap();
-        assert!(manifest_current(dir.path(), chrome));
-        assert!(!manifest_current(dir.path(), firefox));
+        write_manifests(chrome, &[dir.path().to_path_buf()], data.path()).unwrap();
+        assert!(manifest_current(dir.path(), chrome, data.path()));
+        assert!(!manifest_current(dir.path(), firefox, data.path()));
+    }
+
+    #[test]
+    fn extra_chromium_id_is_added_to_allowed_origins() {
+        let data = tempfile::tempdir().unwrap();
+        let extra = "abcdefghijklmnopabcdefghijklmnop";
+        assert!(valid_chromium_extension_id(extra));
+        assert!(!valid_chromium_extension_id("not-an-id"));
+        std::fs::write(origins_file(data.path()), serde_json::json!({"ids": [extra]}).to_string()).unwrap();
+        let chrome = BROWSERS.iter().find(|b| b.id == "chrome").unwrap();
+        let origins = manifest_json(chrome, data.path())["allowed_origins"].as_array().unwrap().clone();
+        assert_eq!(origins.len(), 2);
+        assert!(origins.iter().any(|o| o == &format!("chrome-extension://{CHROMIUM_EXTENSION_ID}/")));
+        assert!(origins.iter().any(|o| o == &format!("chrome-extension://{extra}/")));
     }
 
     #[test]

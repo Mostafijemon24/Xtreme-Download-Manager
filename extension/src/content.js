@@ -14,7 +14,14 @@
   globalThis.__xdmContentLoaded = true;
 
   const api = globalThis.browser ?? globalThis.chrome;
-  if (!api?.runtime?.id) return;
+  function alive() {
+    try {
+      return Boolean(api && api.runtime && api.runtime.id);
+    } catch {
+      return false;
+    }
+  }
+  if (!alive()) return;
 
   const MEDIA_EXT_KIND = {
     mp4: 'video', webm: 'video', mkv: 'video', mov: 'video', m4v: 'video', avi: 'video',
@@ -79,9 +86,18 @@
   }
 
   function safeSend(message) {
+    if (!alive()) {
+      teardown();
+      return;
+    }
     try {
       const p = api.runtime.sendMessage(message);
-      if (p && typeof p.catch === 'function') p.catch(() => {});
+      if (p && typeof p.catch === 'function') {
+        p.catch((err) => {
+          const text = String(err && (err.message || err) || '');
+          if (/context invalidated|extension.?reloaded/i.test(text) || !alive()) teardown();
+        });
+      }
     } catch {
       // Extension was reloaded/updated; this content script is orphaned.
       teardown();
@@ -269,18 +285,82 @@
     document.removeEventListener('click', onClick, true);
     try { api.runtime.onMessage.removeListener(onMessage); } catch { /* ignore */ }
     try { api.storage.onChanged.removeListener(onStorageChanged); } catch { /* ignore */ }
+    try { globalThis.__xdmContentLoaded = false; } catch { /* ignore */ }
   }
 
-  // Magnet links: send them to XDM instead of opening an external app (setting
-  // "Capture magnet links"); if XDM can't take one, the browser opens it as usual.
-  function onClick(ev) {
-    const a = ev.target && ev.target.closest ? ev.target.closest('a[href^="magnet:"]') : null;
-    if (!a || ev.defaultPrevented || ev.button !== 0) return;
-    ev.preventDefault();
-    const href = a.href;
+  const DOWNLOAD_EXT = new Set([
+    'zip', 'rar', '7z', 'tar', 'gz', 'tgz', 'bz2', 'xz', 'zst',
+    'exe', 'msi', 'msix', 'dmg', 'pkg', 'deb', 'rpm', 'appimage', 'apk', 'iso', 'img', 'bin',
+    'mp4', 'mkv', 'avi', 'mov', 'm4v', 'webm', 'wmv', 'flv', 'ts', 'm3u8', 'mpd',
+    'mp3', 'm4a', 'aac', 'flac', 'wav', 'ogg', 'opus', 'wma',
+    'pdf', 'epub', 'torrent'
+  ]);
+
+  function hrefExt(href) {
     try {
-      const p = api.runtime.sendMessage({ type: 'magnet_clicked', url: href });
-      Promise.resolve(p).then((r) => { if (!r || r.open) location.href = href; }).catch(() => { location.href = href; });
+      const path = new URL(href, document.baseURI).pathname;
+      const m = /\.([A-Za-z0-9]{1,10})$/.exec(path.split('/').pop() || '');
+      return m ? m[1].toLowerCase() : '';
+    } catch {
+      return '';
+    }
+  }
+
+  function looksDownloadable(a) {
+    if (!a || !a.href) return false;
+    const href = a.href;
+    if (/^\s*magnet:/i.test(href)) return 'magnet';
+    if (a.hasAttribute('download')) return 'file';
+    const ext = hrefExt(href);
+    if (DOWNLOAD_EXT.has(ext)) return 'file';
+    // Common download endpoints (third-party hosts).
+    if (/[?&](download|dl|file|getfile|torrent)=/i.test(href)) return 'file';
+    if (/\/(download|dl|get|files?)\b/i.test(href) && /^https?:/i.test(href)) return 'file';
+    return false;
+  }
+
+  // Magnets + clear download links → XDM (magnetic capture). Leave ordinary navigation alone.
+  function onClick(ev) {
+    if (ev.defaultPrevented || ev.button !== 0 || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) return;
+    const a = ev.target && ev.target.closest ? ev.target.closest('a[href]') : null;
+    if (!a) return;
+    const kind = looksDownloadable(a);
+    if (!kind) return;
+    const href = a.href;
+    if (kind === 'magnet') {
+      ev.preventDefault();
+      ev.stopPropagation();
+      try {
+        const p = api.runtime.sendMessage({ type: 'magnet_clicked', url: href });
+        Promise.resolve(p).then((r) => { if (!r || r.open) location.href = href; }).catch(() => { location.href = href; });
+      } catch {
+        location.href = href;
+      }
+      return;
+    }
+    // File-like link: ask background; if capture is off or XDM refuses, let the browser continue.
+    ev.preventDefault();
+    ev.stopPropagation();
+    try {
+      const p = api.runtime.sendMessage({
+        type: 'link_download',
+        url: href,
+        filename: a.getAttribute('download') || '',
+        pageUrl: location.href,
+        pageTitle: document.title
+      });
+      Promise.resolve(p).then((r) => {
+        if (r && r.ok) return;
+        // Fall back to a normal navigation / download.
+        const tmp = document.createElement('a');
+        tmp.href = href;
+        if (a.hasAttribute('download')) tmp.setAttribute('download', a.getAttribute('download') || '');
+        tmp.rel = 'noopener';
+        tmp.style.display = 'none';
+        document.documentElement.appendChild(tmp);
+        tmp.click();
+        tmp.remove();
+      }).catch(() => { location.href = href; });
     } catch {
       location.href = href;
     }

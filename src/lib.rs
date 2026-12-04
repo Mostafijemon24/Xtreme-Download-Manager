@@ -235,6 +235,15 @@ pub fn run() {
                     eprintln!("browser connection unavailable: {e}");
                 }
             });
+            #[cfg(desktop)]
+            {
+                let c = core.clone();
+                tauri::async_runtime::spawn(async move {
+                    if let Err(e) = ipc::start_bootstrap(c).await {
+                        eprintln!("extension auto-connect unavailable: {e}");
+                    }
+                });
+            }
             let c = core.clone();
             let is_test = mode2.is_test();
             tauri::async_runtime::spawn(async move {

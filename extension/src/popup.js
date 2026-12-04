@@ -24,9 +24,9 @@
       help: 'Install XDM and open it once. This connects by itself; there is nothing to set up.'
     },
     forbidden: {
-      cls: 'pill--err',
-      text: 'Not set up for this browser',
-      help: 'Open XDM once so it can register with this browser. This then connects by itself.'
+      cls: 'pill--warn',
+      text: 'Connecting to XDM…',
+      help: 'Keep XDM open. This extension registers itself and connects automatically — tap Retry if it stalls.'
     }
   };
 
